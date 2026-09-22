@@ -587,5 +587,5 @@ async function boot() {
 boot();
 
 if ("serviceWorker" in navigator && location.protocol !== "file:") {
-  window.addEventListener("load", () => navigator.serviceWorker.register("sw.js").catch(() => {}));
+  navigator.serviceWorker.register("sw.js").catch(() => {});
 }

@@ -1,17 +1,17 @@
 "use strict";
 /* Stripes service worker.
    - Everything the app needs is precached on install, so it opens offline.
-   - HTML / navigations: network-first (fresh online, cached copy offline).
+   - HTML / navigations: cache-first, refreshed in the background.
    - Other same-origin files: cache-first.
    Bump VERSION (and the ?v= in index.html / ASSETS) whenever assets change. */
-const VERSION = "4";
+const VERSION = "5";
 const CACHE = "stripes-" + VERSION;
 const ASSETS = [
   "./",
   "./index.html",
   "./manifest.webmanifest",
   "./assets/styles.css?v=4",
-  "./assets/js/main.js?v=3",
+  "./assets/js/main.js?v=4",
   "./assets/js/brands.js",
   "./assets/js/codes.js",
   "./assets/js/store.js",
@@ -47,14 +47,20 @@ self.addEventListener("fetch", (e) => {
   if (url.origin !== self.location.origin) return;
 
   if (req.mode === "navigate") {
+    // Cache-first: the app opens instantly even offline or on a dead
+    // connection; a fresh copy is fetched in the background for next time.
+    const refresh = fetch(req).then((res) => {
+      if (res.ok && !res.redirected) {
+        const copy = res.clone();
+        caches.open(CACHE).then((c) => c.put("./index.html", copy));
+      }
+      return res;
+    });
+    e.waitUntil(refresh.catch(() => {}));
     e.respondWith(
-      fetch(req)
-        .then((res) => {
-          const copy = res.clone();
-          caches.open(CACHE).then((c) => c.put("./index.html", copy));
-          return res;
-        })
-        .catch(() => caches.match("./index.html", { ignoreSearch: true }))
+      caches.match("./index.html", { ignoreSearch: true })
+        .then((hit) => hit || caches.match("./", { ignoreSearch: true }))
+        .then((hit) => hit || refresh)
     );
     return;
   }
