@@ -249,22 +249,6 @@ export function photoToDataURL(img, maxSide = 900, quality = 0.82) {
   return c.toDataURL("image/jpeg", quality);
 }
 
-// Crops what the user sees inside `frame` out of a video shown with object-fit: cover.
-export function captureFrame(video, frame, maxSide = 1600) {
-  const v = video.getBoundingClientRect(), f = frame.getBoundingClientRect();
-  const vw = video.videoWidth, vh = video.videoHeight;
-  const k = Math.max(v.width / vw, v.height / vh);
-  const w = f.width / k, h = f.height / k;
-  const x = (f.left - v.left - v.width / 2) / k + vw / 2;
-  const y = (f.top - v.top - v.height / 2) / k + vh / 2;
-  const s = Math.min(1, maxSide / Math.max(w, h));
-  const c = document.createElement("canvas");
-  c.width = Math.round(w * s);
-  c.height = Math.round(h * s);
-  c.getContext("2d").drawImage(video, x, y, w, h, 0, 0, c.width, c.height);
-  return c.toDataURL("image/jpeg", 0.88);
-}
-
 // Dominant, reasonably saturated color of an image: coarse histogram, no AI.
 export function dominantColor(img) {
   const c = drawTo(document.createElement("canvas"), img, img.naturalWidth, img.naturalHeight, 64);

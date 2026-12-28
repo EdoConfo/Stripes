@@ -21,10 +21,10 @@
 <link rel="icon" type="image/svg+xml" href="assets/img/icon.svg">
 <link rel="manifest" href="manifest.webmanifest">
 <title>Stripes · Carte fedeltà</title>
-<link rel="stylesheet" href="assets/styles.css?v=5">
+<link rel="stylesheet" href="assets/styles.css?v=6">
 <script src="assets/vendor/bwip-js.min.js?v=1" defer></script>
 <script src="assets/vendor/zxing.min.js?v=1" defer></script>
-<script type="module" src="assets/js/main.js?v=5"></script>
+<script type="module" src="assets/js/main.js?v=6"></script>
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -133,16 +133,6 @@
   <button class="icon-btn zoom-close" data-close aria-label="Chiudi"><svg><use href="#i-close"/></svg></button>
 </div>
 
-<!-- TYPE CHOOSER -->
-<div class="sheet-wrap" id="chooser" hidden>
-  <div class="scrim" data-close></div>
-  <div class="sheet small">
-    <h2 class="sheet-title">Cosa vuoi aggiungere?</h2>
-    <div class="menu-list" id="chooserList"></div>
-    <button class="btn block" data-close>Annulla</button>
-  </div>
-</div>
-
 <!-- EDITOR -->
 <div class="sheet-wrap" id="editor" hidden>
   <div class="scrim" data-close></div>
@@ -154,6 +144,7 @@
     </div>
     <div class="sheet-body">
       <div class="card-face" id="editorFace"></div>
+      <div class="editor-digital" id="editorDigital" hidden></div>
 
       <label class="field">
         <span id="fNameLabel">Negozio</span>
@@ -165,19 +156,11 @@
         <div class="group-title">Foto fronte e retro</div>
         <div class="sides" id="sides"></div>
         <p class="hint" id="sidesHint"></p>
+        <div class="group-title">Tipo</div>
+        <p class="hint" id="kindNote" role="status"></p>
+        <div class="chips wrap" id="kindChips"></div>
         <div class="group-title">Dati da ricordare</div>
-        <label class="field">
-          <span id="dNumberLabel">Numero</span>
-          <input id="dNumber" class="mono-input" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" maxlength="40">
-        </label>
-        <label class="field" id="dPinField">
-          <span id="dPinLabel">PIN</span>
-          <input id="dPin" class="mono-input" autocomplete="off" autocorrect="off" spellcheck="false" maxlength="40">
-        </label>
-        <label class="field">
-          <span>Scadenza <em>(facoltativa)</em></span>
-          <input id="dExpiry" class="mono-input" autocomplete="off" spellcheck="false" maxlength="10">
-        </label>
+        <div id="docFields"></div>
       </div>
 
       <div class="only-loyalty">
@@ -197,7 +180,7 @@
       <div class="code-preview" id="codePreview" hidden></div>
       </div>
 
-      <div class="group-title">Aspetto</div>
+      <div class="group-title" id="lookTitle">Aspetto</div>
       <div class="swatches" id="swatches"></div>
       <div class="photo-row only-loyalty">
         <label class="btn" id="btnPhoto"><svg><use href="#i-image"/></svg><span id="photoLabel">Foto della carta</span><input type="file" accept="image/*" id="photoInput" hidden></label>
@@ -228,6 +211,7 @@
 <div class="scanner" id="shot" hidden>
   <video id="shotVideo" playsinline muted></video>
   <div class="scan-frame" id="shotFrame"></div>
+  <svg class="shot-outline" aria-hidden="true"><polygon id="shotOutline"/></svg>
   <div class="scan-top">
     <button class="icon-btn on-dark" data-close aria-label="Chiudi"><svg><use href="#i-close"/></svg></button>
   </div>

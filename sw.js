@@ -4,17 +4,19 @@
    - HTML / navigations: cache-first, refreshed in the background.
    - Other same-origin files: cache-first.
    Bump VERSION (and the ?v= in index.html / ASSETS) whenever assets change. */
-const VERSION = "6";
+const VERSION = "7";
 const CACHE = "stripes-" + VERSION;
 const ASSETS = [
   "./",
   "./index.html",
   "./manifest.webmanifest",
-  "./assets/styles.css?v=5",
-  "./assets/js/main.js?v=5",
+  "./assets/styles.css?v=6",
+  "./assets/js/main.js?v=6",
   "./assets/js/brands.js",
   "./assets/js/codes.js",
+  "./assets/js/digital.js",
   "./assets/js/kinds.js",
+  "./assets/js/scan.js",
   "./assets/js/store.js",
   "./assets/js/vault.js",
   "./assets/vendor/bwip-js.min.js?v=1",

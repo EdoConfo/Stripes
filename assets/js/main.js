@@ -1,7 +1,9 @@
 import { PALETTE, brandById, searchBrands, exactBrand, colorForName, textOn } from "./brands.js";
-import { FORMATS, formatById, guessFormat, renderCode, CameraScanner, scanImage, loadImage, photoToDataURL, captureFrame, dominantColor } from "./codes.js";
+import { FORMATS, formatById, guessFormat, renderCode, CameraScanner, scanImage, loadImage, photoToDataURL, dominantColor } from "./codes.js";
 import { allCards, putCard, putCards, deleteCard, deleteCards, newId, requestPersistence, settings } from "./store.js";
-import { KINDS, SECTIONS, SIDES, kindOf, isDoc } from "./kinds.js";
+import { KINDS, SECTIONS, DEFAULT_KIND, SIDES, kindOf, isDoc, getField, setField, checkField, prettyField, cfValid, cfDetails } from "./kinds.js";
+import { CardFinder, cropImage, quadShift, thumbDiff } from "./scan.js";
+import { digitalFace } from "./digital.js";
 import * as vault from "./vault.js";
 
 const $ = (id) => document.getElementById(id);
@@ -286,8 +288,8 @@ function faceHTML(card) {
   const f = formatById(card.format);
   const kind = KINDS[kindOf(card)];
   const doc = isDoc(card);
-  const text = card.note || (doc && !card.number ? kind.label : maskedNumber(card.number));
-  const plain = card.note || (doc && !card.number);
+  const text = card.note || (doc && !card.number && !getField(card, "cf") ? kind.label : maskedNumber(card.number || getField(card, "cf")));
+  const plain = card.note || text === kind.label;
   const icon = doc ? kind.icon : "";
   return `
     <span class="mono" aria-hidden="true">${esc(initials(card.name || "?"))}</span>
@@ -301,6 +303,7 @@ function faceHTML(card) {
 function paintFace(el, card) {
   el.style.setProperty("--bg-c", card.color);
   el.style.setProperty("--fg-c", card.fg || textOn(card.color));
+  el.dataset.kind = kindOf(card);
   el.classList.toggle("has-photo", !!card.photo);
   if (card.photo) el.style.setProperty("--photo", `url("${card.photo}")`);
   else el.style.removeProperty("--photo");
@@ -460,34 +463,59 @@ function docRow(label, value, { secret = false, shown = value } = {}) {
   return row;
 }
 
+let detailView = "digital";
+
+function photoFigure(card, side, label) {
+  const b = document.createElement("button");
+  b.className = "doc-photo";
+  b.setAttribute("aria-label", "Ingrandisci " + label.toLowerCase());
+  const img = document.createElement("img");
+  img.alt = label;
+  img.src = card[side];
+  b.append(img);
+  b.addEventListener("click", () => {
+    $("photoViewImg").src = card[side];
+    $("photoViewImg").alt = label;
+    $("photoViewLabel").textContent = label;
+    $("photoView").classList.toggle("rotate", img.naturalWidth > img.naturalHeight && innerHeight > innerWidth);
+    openOverlay($("photoView"), () => $("photoViewImg").removeAttribute("src"));
+  });
+  return b;
+}
+
 function fillDoc(card) {
-  const kind = KINDS[kindOf(card)];
+  const kind = kindOf(card), k = KINDS[kind];
   const box = $("detailDoc");
   box.innerHTML = "";
+
+  const tabs = document.createElement("div");
+  tabs.className = "sections two";
+  for (const [view, label] of [["digital", "Digitale"], ["photo", "Foto"]]) {
+    const b = document.createElement("button");
+    b.className = view === detailView ? "selected" : "";
+    b.setAttribute("aria-pressed", view === detailView);
+    b.textContent = label;
+    b.addEventListener("click", () => { detailView = view; fillDoc(card); });
+    tabs.append(b);
+  }
+  box.append(tabs);
+
   for (const [side, label] of SIDES) {
-    if (!card[side]) continue;
+    if (detailView === "photo" && !card[side]) continue;
     const fig = document.createElement("figure");
-    fig.className = "doc-photo";
-    fig.innerHTML = `<figcaption>${label}</figcaption><button aria-label="Ingrandisci ${label.toLowerCase()}"><img alt="${label}"></button>`;
-    const img = fig.querySelector("img");
-    img.src = card[side];
-    fig.querySelector("button").addEventListener("click", () => {
-      $("photoViewImg").src = card[side];
-      $("photoViewImg").alt = label;
-      $("photoViewLabel").textContent = label;
-      $("photoView").classList.toggle("rotate", img.naturalWidth > img.naturalHeight && innerHeight > innerWidth);
-      openOverlay($("photoView"), () => $("photoViewImg").removeAttribute("src"));
-    });
+    fig.className = "doc-side";
+    fig.innerHTML = `<figcaption>${label}</figcaption>`;
+    fig.append(detailView === "photo" ? photoFigure(card, side, label) : digitalFace(card, side));
     box.append(fig);
   }
+
   const rows = document.createElement("div");
   rows.className = "doc-rows";
-  if (card.number) {
-    const shown = kindOf(card) === "payment" ? card.number.replace(/\s+/g, "").replace(/(.{4})(?=.)/g, "$1 ") : card.number;
-    rows.append(docRow(kind.number, card.number, { shown }));
+  for (const [key, label, , opts] of k.fields) {
+    const value = getField(card, key);
+    if (value) rows.append(docRow(label, value, { secret: opts.secret, shown: prettyField(key, value, kind) }));
   }
-  if (card.pin) rows.append(docRow(kind.pin || "PIN", card.pin, { secret: true }));
-  if (card.expiry) rows.append(docRow("Scadenza", card.expiry));
+  for (const c of card.custom || []) if (c.value) rows.append(docRow(c.label || "Altro", c.value));
   if (rows.children.length) box.append(rows);
   const p = document.createElement("p");
   p.className = "doc-disclaimer";
@@ -570,9 +598,13 @@ function draftCard() {
 
 function refreshEditor() {
   const card = draftCard();
-  paintFace($("editorFace"), card);
+  const doc = isDoc(draft);
+  $("editorFace").hidden = doc;
+  $("editorDigital").hidden = !doc;
+  $("lookTitle").hidden = $("swatches").hidden = !!KINDS[draft.kind].themed;
   renderSwatches();
-  if (isDoc(draft)) return;
+  if (doc) { $("editorDigital").replaceChildren(digitalFace(card, "front")); return; }
+  paintFace($("editorFace"), card);
   renderChips();
 
   const prev = $("codePreview");
@@ -652,57 +684,146 @@ function openEditor(card, newKind = "loyalty") {
     kind, name: src.name || "", brandId: src.brandId || null, number: src.number || "", format: src.format || "",
     color: src.color, photo: src.photo || null, note: src.note || "",
     pin: src.pin || "", expiry: src.expiry || "", front: src.front || null, back: src.back || null,
+    fields: { ...src.fields }, custom: (src.custom || []).map((c) => ({ ...c })),
   };
-  $("editorTitle").textContent = card ? "Modifica" : doc ? k.label : "Nuova carta";
+  $("editorTitle").textContent = card ? "Modifica" : doc ? "Nuovo documento" : "Nuova carta";
   document.querySelectorAll("#editor .only-doc").forEach((el) => { el.hidden = !doc; });
   document.querySelectorAll("#editor .only-loyalty").forEach((el) => { el.hidden = doc; });
-  $("fNameLabel").textContent = k.nameLabel || "Negozio";
-  $("fName").placeholder = k.namePlaceholder || "Es. Esselunga";
+  $("fNameLabel").textContent = "Negozio";
+  $("fName").placeholder = "Es. Esselunga";
   $("fNote").placeholder = doc ? "Es. conto cointestato" : "Es. carta di mamma";
   $("fName").value = draft.name;
-  $("fNumber").value = $("dNumber").value = draft.number;
+  $("fNumber").value = draft.number;
   $("fFormat").value = draft.format;
   $("fNote").value = draft.note;
-  $("dPin").value = draft.pin;
-  $("dExpiry").value = draft.expiry;
   if (doc) {
     $("brandChips").hidden = true;
-    $("dNumberLabel").textContent = k.number;
-    $("dNumber").inputMode = kind === "payment" ? "numeric" : "text";
-    $("dPinField").hidden = !k.pin;
-    $("dPinLabel").textContent = k.pin || "PIN";
-    $("dExpiry").placeholder = k.expiryHint;
-    $("sidesHint").textContent = k.hint;
     renderSides();
+    renderKind();
   }
   refreshEditor();
   openOverlay($("editor"), () => {
     draft = null;
-    $("sides").innerHTML = "";
+    for (const id of ["sides", "docFields", "editorDigital", "kindNote"]) $(id).innerHTML = "";
     $("codePreview").innerHTML = "";
     $("editorFace").style.removeProperty("--photo");
-    for (const id of ["fNumber", "dNumber", "dPin", "dExpiry", "fNote"]) $(id).value = "";
+    for (const id of ["fNumber", "fNote"]) $(id).value = "";
   });
   $("editor").querySelector(".sheet-body").scrollTop = 0;
 }
 
-// Each section adds its own kind; Documenti has two, so it asks which one.
+// Fedeltà starts from the form; the protected sections start from the camera,
+// and the type is recognized afterwards.
 function addItem() {
-  const kinds = Object.keys(KINDS).filter((k) => KINDS[k].section === section);
-  if (kinds.length === 1) { openEditor(null, kinds[0]); return; }
-  const list = $("chooserList");
-  list.innerHTML = "";
-  for (const kind of kinds) {
-    const b = document.createElement("button");
-    b.className = "menu-item";
-    b.innerHTML = `<svg><use href="#${KINDS[kind].icon}"/></svg><span>${esc(KINDS[kind].label)}</span>`;
-    b.addEventListener("click", async () => { await closeTop(); openEditor(null, kind); });
-    list.append(b);
-  }
-  openOverlay($("chooser"));
+  if (!isProtected(section)) { openEditor(null); return; }
+  openEditor(null, DEFAULT_KIND[section]);
+  openShot("front");
 }
 $("fab").addEventListener("click", addItem);
 $("btnAddEmpty").addEventListener("click", addItem);
+
+/* Document type and values */
+
+function setKind(kind) {
+  const old = KINDS[draft.kind], k = KINDS[kind];
+  if (!colorTouched || k.themed || old.themed) draft.color = k.color;
+  if (draft.name.trim() === old.label) draft.name = $("fName").value = "";
+  draft.kind = kind;
+  renderKind();
+  refreshEditor();
+}
+
+function renderKind() {
+  const k = KINDS[draft.kind];
+  $("fNameLabel").textContent = "Nome nell'elenco";
+  $("fName").placeholder = k.namePlaceholder || k.label;
+  $("sidesHint").textContent = k.hint || "Una foto per lato, meglio su uno sfondo che contrasta.";
+  const chips = $("kindChips");
+  chips.innerHTML = "";
+  for (const [kind, other] of Object.entries(KINDS)) {
+    if (kind === "loyalty") continue;
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "chip plain" + (kind === draft.kind ? " selected" : "");
+    b.setAttribute("aria-pressed", kind === draft.kind);
+    b.textContent = other.short || other.label;
+    b.addEventListener("click", () => { $("kindNote").textContent = ""; setKind(kind); });
+    chips.append(b);
+  }
+  renderFields();
+}
+
+function fieldInput(label, value, opts, onInput) {
+  const el = document.createElement("label");
+  el.className = "field";
+  el.innerHTML = `<span>${esc(label)}</span><input class="mono-input" autocomplete="off" autocorrect="off" spellcheck="false"><small class="field-check"></small>`;
+  const input = el.querySelector("input"), note = el.querySelector("small");
+  input.value = value;
+  input.maxLength = opts.max || 120;
+  input.placeholder = opts.hint || "";
+  if (opts.numeric) input.inputMode = opts.hint && opts.hint.includes("/") ? "text" : "numeric";
+  if (opts.caps) input.autocapitalize = "characters";
+  const check = () => {
+    const ok = checkField(opts, input.value);
+    note.className = "field-check" + (ok ? " ok" : "");
+    note.textContent = ok === null ? "" : ok ? "Verificato" : "Non torna: ricontrolla le cifre";
+  };
+  check();
+  input.addEventListener("input", () => {
+    onInput(opts.caps ? input.value.trim().toUpperCase() : input.value.trim());
+    check();
+    refreshEditor();
+  });
+  return el;
+}
+
+function renderFields() {
+  const box = $("docFields"), k = KINDS[draft.kind];
+  box.innerHTML = "";
+  for (const [key, label, , opts] of k.fields) {
+    box.append(fieldInput(label, getField(draft, key), opts, (v) => setField(draft, key, v)));
+  }
+  if (!k.custom) return;
+  for (const c of draft.custom) box.append(fieldInput(c.label || "Altro", c.value, {}, (v) => { c.value = v; }));
+  const add = document.createElement("div");
+  add.className = "add-field";
+  add.innerHTML = '<input class="mono-input" placeholder="Es. Codice cliente" aria-label="Nome del nuovo campo" maxlength="40" autocomplete="off"><button type="button" class="btn">Aggiungi campo</button>';
+  add.querySelector("button").addEventListener("click", () => {
+    const label = add.querySelector("input").value.trim();
+    if (!label) { add.querySelector("input").focus(); return; }
+    draft.custom.push({ label, value: "" });
+    renderFields();
+    const inputs = box.querySelectorAll(".field input");
+    inputs[inputs.length - 1].focus();
+  });
+  box.append(add);
+}
+
+// Reads what can be read from the photos. For now: the codice fiscale barcode.
+// Only fills empty fields, and the type stays one tap away.
+async function recognize() {
+  const target = draft;
+  if (!target || !target.front || !target.back || editingId) return;
+  for (const side of ["back", "front"]) {
+    let r = null;
+    try {
+      const img = new Image();
+      img.src = target[side];
+      await img.decode();
+      r = await scanImage(img);
+    } catch (_) { /* unreadable photo: the user types the values */ }
+    if (draft !== target) return;
+    const cf = r ? r.value.replace(/[^A-Z0-9]/gi, "").toUpperCase() : "";
+    if (!cfValid(cf)) continue;
+    const found = { cf, ...cfDetails(cf) };
+    for (const [key, v] of Object.entries(found)) if (!getField(target, key)) setField(target, key, v);
+    if (target.kind === "id") setKind("health");
+    else { renderFields(); refreshEditor(); }
+    $("kindNote").textContent = "Letto il codice fiscale. Se non è una tessera sanitaria, cambia tipo qui sotto: i dati restano.";
+    return;
+  }
+  $("kindNote").textContent = "Tipo non riconosciuto: scegli quello giusto e completa i dati.";
+}
 
 /* Front and back photos */
 
@@ -726,8 +847,12 @@ function renderSides() {
       const target = draft;
       if (!file) return;
       try {
-        target[side] = photoToDataURL(await loadImage(file), 1600, 0.88);
-        if (draft === target) renderSides();
+        const r = cropImage(await loadImage(file));
+        if (draft !== target) return;
+        target[side] = r.photo;
+        renderSides();
+        if (!r.cropped) toast("Bordi non trovati: foto salvata intera");
+        recognize();
       } catch (_) {
         toast("Impossibile leggere l'immagine");
       }
@@ -737,8 +862,46 @@ function renderSides() {
 }
 
 const shotCamera = new CameraScanner($("shotVideo"));
+const finder = new CardFinder($("shotVideo"), $("shotFrame"));
 let shotSide = "front";
+let shotLoop = 0;
 const showShotSide = () => { $("shotSide").textContent = SIDES.find(([s]) => s === shotSide)[1]; };
+
+function drawOutline(quad) {
+  $("shotOutline").setAttribute("points", quad ? quad.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ") : "");
+}
+
+// Outlines the card and shoots by itself once it holds still. After a shot it
+// waits for the picture to change, so the same side is never taken twice.
+function watchCard() {
+  const loop = ++shotLoop;
+  let last = null, still = 0, taken = null;
+  const tick = () => {
+    if (loop !== shotLoop || !draft) return;
+    if ($("shotVideo").videoWidth && isTop($("shot"))) {
+      const { quad, thumb } = finder.look();
+      drawOutline(quad);
+      if (taken && thumbDiff(taken, thumb) > 16) taken = null;
+      still = quad && last && !taken && quadShift(quad, last) < 7 ? still + 1 : 0;
+      last = quad;
+      if (still >= 4) {
+        taken = thumb;
+        still = 0;
+        takeShot();
+        if (loop !== shotLoop) return;
+      }
+    }
+    setTimeout(tick, 180);
+  };
+  watchCard.shot = () => { taken = finder.look().thumb; still = 0; };
+  tick();
+}
+
+function stopShot() {
+  shotLoop++;
+  drawOutline(null);
+  shotCamera.stop();
+}
 
 async function openShot(side) {
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
@@ -748,11 +911,11 @@ async function openShot(side) {
   const el = $("shot");
   shotSide = side;
   showShotSide();
-  $("shotFrame").style.setProperty("--ratio", KINDS[draft.kind].ratio);
-  openOverlay(el, () => shotCamera.stop());
+  openOverlay(el, stopShot);
   try {
     await shotCamera.open(3840, 2160);
-    if (!isTop(el)) shotCamera.stop();
+    if (isTop(el)) watchCard();
+    else shotCamera.stop();
   } catch (err) {
     shotCamera.stop();
     if (!isTop(el)) return;
@@ -761,23 +924,28 @@ async function openShot(side) {
   }
 }
 
-$("btnShutter").addEventListener("click", () => {
-  if (!draft || !$("shotVideo").videoWidth) return;
-  draft[shotSide] = captureFrame($("shotVideo"), $("shotFrame"));
+function takeShot() {
+  const { photo, cropped } = finder.shoot();
+  draft[shotSide] = photo;
   renderSides();
   if (navigator.vibrate) navigator.vibrate(60);
+  const tip = cropped ? "" : " Bordi non trovati: prova uno sfondo più scuro.";
   if (shotSide === "front" && !draft.back) {
     shotSide = "back";
     showShotSide();
-    toast("Fronte acquisito: ora gira sul retro");
+    toast("Fronte preso: gira la carta." + tip);
   } else {
-    closeTop();
+    shotLoop++;
+    toast((shotSide === "front" ? "Fronte preso." : "Retro preso.") + tip);
+    closeTop().then(recognize);
   }
-});
+}
 
-$("dNumber").addEventListener("input", (e) => { draft.number = e.target.value.trim(); refreshEditor(); });
-$("dPin").addEventListener("input", (e) => { draft.pin = e.target.value.trim(); });
-$("dExpiry").addEventListener("input", (e) => { draft.expiry = e.target.value.trim(); });
+$("btnShutter").addEventListener("click", () => {
+  if (!draft || !$("shotVideo").videoWidth || !isTop($("shot"))) return;
+  takeShot();
+  if (watchCard.shot) watchCard.shot();
+});
 
 $("fName").addEventListener("input", (e) => {
   draft.name = e.target.value;
@@ -788,7 +956,7 @@ $("fName").addEventListener("input", (e) => {
   refreshEditor();
 });
 $("fName").addEventListener("keydown", (e) => {
-  if (e.key === "Enter") { e.preventDefault(); $(isDoc(draft) ? "dNumber" : "fNumber").focus(); }
+  if (e.key === "Enter") { e.preventDefault(); if (isDoc(draft)) e.target.blur(); else $("fNumber").focus(); }
 });
 $("fNumber").addEventListener("input", (e) => { draft.number = e.target.value.trim(); refreshEditor(); });
 $("fFormat").addEventListener("change", (e) => { draft.format = e.target.value; refreshEditor(); });
@@ -838,7 +1006,8 @@ $("btnPhotoRemove").addEventListener("click", () => { draft.photo = null; refres
 
 async function saveDraft() {
   const doc = isDoc(draft);
-  if (!draft.name.trim()) { toast(doc ? "Scrivi un nome" : "Scrivi il nome del negozio"); $("fName").focus(); return; }
+  if (doc && !draft.name.trim()) draft.name = KINDS[draft.kind].label;
+  if (!draft.name.trim()) { toast("Scrivi il nome del negozio"); $("fName").focus(); return; }
   if (doc) {
     const missing = SIDES.find(([side]) => !draft[side]);
     if (missing) {
@@ -857,7 +1026,14 @@ async function saveDraft() {
     kind: d.kind, name: d.name.trim(), brandId: d.brandId, number: d.number, format: d.format,
     color: d.color, fg: d.fg, photo: d.photo, note: d.note, locked: doc,
   };
-  if (doc) Object.assign(card, { pin: d.pin, expiry: d.expiry, front: d.front, back: d.back });
+  if (doc) {
+    const keys = KINDS[d.kind].fields.map(([key]) => key);
+    Object.assign(card, {
+      pin: keys.includes("pin") ? d.pin : "", expiry: d.expiry, front: d.front, back: d.back,
+      fields: Object.fromEntries(Object.entries(d.fields).filter(([key, v]) => v && keys.includes(key))),
+      custom: KINDS[d.kind].custom ? d.custom.filter((c) => c.value) : [],
+    });
+  }
 
   if (doc && !(await ensureVault())) { toast("Non salvato: serve lo sblocco"); return; }
   const record = doc ? await vault.seal(card) : card;
@@ -867,9 +1043,12 @@ async function saveDraft() {
   requestPersistence();
   await closeTop();
   if (detailId === card.id) { current = card; fillDetail(card); }
+  const home = KINDS[card.kind].section;
+  const moved = home !== section;
+  section = home;
   relockIfOutside();
   renderHome();
-  toast(existing ? "Modifiche salvate" : doc ? "Documento aggiunto" : "Carta aggiunta");
+  toast(moved ? `Salvata in ${home}` : existing ? "Modifiche salvate" : doc ? "Documento aggiunto" : "Carta aggiunta");
 }
 
 $("editorForm").addEventListener("submit", async (e) => {
@@ -1016,11 +1195,15 @@ function sanitize(c) {
   if (!doc && !number) return null;
   const color = HEX.test(c.color) ? c.color.toUpperCase() : colorForName(c.name);
   const image = (v) => (typeof v === "string" && v.startsWith("data:image/") ? v : null);
+  const long = (v) => (typeof v === "string" ? v.slice(0, 120) : "");
   const text = (v) => (typeof v === "string" ? v.slice(0, 40) : "");
   return {
     kind,
     locked: doc,
-    ...(doc ? { pin: text(c.pin), expiry: text(c.expiry), front: image(c.front), back: image(c.back) } : {}),
+    ...(doc ? { pin: text(c.pin), expiry: text(c.expiry), front: image(c.front), back: image(c.back),
+      fields: Object.fromEntries(KINDS[kind].fields.map(([key]) => [key, long(c.fields && c.fields[key])]).filter(([, v]) => v)),
+      custom: (Array.isArray(c.custom) ? c.custom : []).slice(0, 20).map((f) => ({ label: text(f && f.label), value: long(f && f.value) })),
+    } : {}),
     id: typeof c.id === "string" && c.id ? c.id : newId(),
     name: c.name.trim().slice(0, 40),
     brandId: brandById(c.brandId) ? c.brandId : null,
