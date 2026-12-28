@@ -100,6 +100,7 @@ const rowOf = (groups, date) => groups.find((g) => { const m = g.text.match(DATE
 function tidyPlace(text) {
   const t = text.replace(DATE, "").replace(/[^A-ZÀ-Ý'() -]/g, "").replace(/\s+/g, " ").trim();
   const m = t.match(/^(.{2,}?) ?\(? ?([A-Z]{2}) ?\)?$/);
+  if (/\([A-Z]?\)?$/.test(t)) return ""; // half of the province is missing
   if (m && /[()]/.test(t)) return `${m[1].replace(/[()]/g, "").trim()} (${m[2]})`;
   return t.replace(/^[^A-ZÀ-Ý]+/, "");
 }
@@ -127,15 +128,66 @@ function findHeight(groups, birth, expiry) {
   return (below(groups, /^(STATURA|HEIGHT)$/).match(/^\d{2,3}$/) || [""])[0];
 }
 
-// The birth record ends with the year of birth ("123 P1 SA 1980").
-function findBirthRecord(groups, birth) {
-  const tidy = (t) => t.replace(/ - /g, " ").replace(/[^A-Z0-9)]+$/, "")
-    .replace(/^[0-9OQDILZSGB]+(?= )/, (n) => (/\d/.test(n) ? digits(n) : n));
-  const text = below(groups, /^(E?STREMI?|ATTO)$/);
-  if (/\d/.test(text)) return tidy(text);
+// The birth record is a free string ("123 P1 SA 1980", "N.123 P.1 S.A - 1980")
+// that nothing else repeats, so its line is also read again on its own.
+const bare = (t) => t.replace(/[^A-Z0-9]/g, "");
+
+function tidyRecord(text, birth) {
+  const t = text.toUpperCase().replace(/[^A-Z0-9./() -]/g, " ").replace(/\s+/g, " ").replace(/^[^A-Z0-9(]+|[^A-Z0-9)]+$/g, "")
+    .replace(/^[0-9OQDILZSGB]+(?= )/, (n) => (/\d/.test(n) ? digits(n) : n))
+    .replace(/[0-9OQDILZSGB]{4}$/, (n) => (/^(19|20)\d\d$/.test(digits(n)) ? digits(n) : n))
+    .replace(/(^| )([A-Z])([0OQD]{2})(?= |$)/g, (_, a, l) => `${a}${l}00`) // "A00", often read "ADO"
+    .replace(/^(.*\/.*[A-Z])[JIL](?=(19|20)\d\d$)/, "$1/"); // "1/A/1980", read "1/AJ1980"
+  const size = bare(t).length;
+  return size > 4 && size < 26 && /\d/.test(t) && !t.split(" ").some(isPrinted) && !(birth && t.match(DATE)) && !/^[A-Z]{6}\d{2}[A-Z]\d{2}[A-Z]/.test(bare(t)) ? t : "";
+}
+
+// Where that line is: { x0, x1, y0, y1 } in the pixels of the reading, or null.
+export function birthRecordArea(rows, width) {
+  const words = rows.flatMap((r) => r.words);
+  const label = words.find((w) => /^(E?STREMI?|ATTO)$/.test(w.text));
+  const code = words.find((w) => /^[A-Z]{6}[A-Z0-9]{10}$/.test(w.text));
+  const inLine = (y, h, from) => {
+    // Up to the address, if that is on the same line.
+    const next = words.filter((w) => w.x0 > from + h && Math.abs(w.y - y) < h * 0.7 && STREET.test(w.raw)).sort((a, b) => a.x0 - b.x0)[0];
+    return { x0: Math.max(0, from), x1: next ? next.x0 - h * 0.4 : width * 0.985, y0: y - h * 0.95, y1: y + h * 0.95 };
+  };
+  if (label) {
+    // "ATTO" is the second word of the label.
+    const from = label.x0 - label.h * (label.text === "ATTO" ? 7 : 1.2);
+    const value = words.filter((w) => w.y > label.y + label.h * 0.8 && w.y < label.y + label.h * 5.5 && w.x0 > from && w.x0 < from + width * 0.35 && !isPrinted(w.text) && /\d/.test(w.text))
+      .sort((a, b) => a.y - b.y)[0];
+    if (value) return inLine(value.y, Math.max(value.h, label.h), from);
+    if (code && code.y > label.y && code.y < label.y + label.h * 5.5) return inLine(code.y, code.h, from);
+    return { x0: Math.max(0, from), x1: width * 0.985, y0: label.y + label.h * 0.7, y1: label.y + label.h * 4 };
+  }
+  // On the right of the printed codice fiscale.
+  const right = code && words.filter((w) => w.x0 > code.x1 + code.h && Math.abs(w.y - code.y) < code.h * 1.2 && /\d/.test(w.text));
+  if (right && right.length) return inLine(code.y, code.h, code.x1 + code.h * 0.8);
+  // Or the only line with a year in it.
+  const years = words.filter((w) => /(^|\D)(19|20)\d\d$/.test(w.text) && !/[<]/.test(w.raw) && !DATE.test(w.text));
+  if (years.length !== 1) return null;
+  const [year] = years, line = words.filter((w) => Math.abs(w.y - year.y) < year.h * 0.7 && w.x0 <= year.x0 && !STREET.test(w.raw));
+  const area = inLine(year.y, year.h, Math.min(...line.map((w) => w.x0)) - year.h * 0.8);
+  return { ...area, x1: Math.min(area.x1, year.x1 + year.h * 0.8) };
+}
+
+function recordInWords(groups, birth) {
+  const text = tidyRecord(below(groups, /^(E?STREMI?|ATTO)$/), birth);
+  if (text) return text;
   const year = birth && birth.slice(6);
-  const hits = year ? groups.filter((g) => new RegExp(`(^|\\D)${year}$`).test(tidy(g.text)) && /\d.*\d{4}$/.test(tidy(g.text)) && !DATE.test(g.text) && !g.text.includes("<") && tidy(g.text).length > 5 && g.sure > 45) : [];
-  return hits.length === 1 ? tidy(hits[0].text) : "";
+  const hits = year ? groups.filter((g) => g.sure > 45 && !g.text.includes("<") && !STREET.test(g.words[0].raw)).map((g) => tidyRecord(g.text, birth)).filter((t) => new RegExp(`(^|\\D)${year}$`).test(t)) : [];
+  return hits.length === 1 ? hits[0] : "";
+}
+
+// Letters and digits must agree; dots, dashes and spaces are taken from the
+// most common way that same string was read.
+function findBirthRecord(groups, lines, birth) {
+  const reads = [...groups.map((g) => recordInWords(g, birth)), ...lines.map((l) => tidyRecord(l, birth))].filter(Boolean);
+  const best = agreed(reads.map(bare));
+  if (!best) return "";
+  const same = reads.filter((t) => bare(t) === best);
+  return same.sort((a, b) => same.filter((t) => t === b).length - same.filter((t) => t === a).length)[0];
 }
 
 // Without its label: the line right above the surname.
@@ -159,7 +211,7 @@ const single = (rows, re) => {
 
 const EXPECTED = ["number", "issuer", "surname", "givenName", "birthPlace", "birthDate", "sex", "height", "nationality", "issued", "expiry", "can", "birthRecord", "address"];
 
-// `reads`: { front, back, mrz }, one entry per reading. See extract() in ocr.js.
+// `reads`: { front, back, mrz, record }, one entry per reading. See extract() in ocr.js.
 export function extractId(reads, barcodeCF, barcodeBirth) {
   const values = {}, check = [], { front, back } = reads;
   const add = (key, value, sure = false) => { if (value) { values[key] = value; if (!sure) check.push(key); } };
@@ -205,7 +257,7 @@ export function extractId(reads, barcodeCF, barcodeBirth) {
   add("issuer", agreed(frontGroups.map((g) => findIssuer(g, values.surname))));
   add("height", agreed(frontGroups.map((g) => findHeight(g, birth, expiry))));
   add("can", agreed(front.map((rows) => single(rows, /^\d{6}$/))));
-  add("birthRecord", agreed(backGroups.map((g) => findBirthRecord(g, birth))));
+  add("birthRecord", findBirthRecord(backGroups, reads.record || [], birth));
   add("address", agreed(backGroups.map(findAddress)));
   return { cf, values, check, complete: !!cf && EXPECTED.every((key) => values[key]) };
 }

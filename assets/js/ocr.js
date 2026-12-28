@@ -6,7 +6,7 @@
 // than a wrong one.
 
 import { toRows, cfLetters, findName, findDates, agreed, isPrinted } from "./words.js";
-import { extractId, parseMrz, hasIdWords } from "./idcard.js";
+import { extractId, parseMrz, hasIdWords, birthRecordArea } from "./idcard.js";
 
 export { cfLetters };
 
@@ -65,6 +65,26 @@ async function readMrz(worker, canvas) {
   const { data } = await worker.recognize(strip, {}, { text: true });
   await worker.setParameters({ tessedit_pageseg_mode: "11" });
   return data.text.toUpperCase().split("\n").map((l) => l.replace(/[^A-Z0-9<]/g, "")).filter((l) => l.length > 15);
+}
+
+// One line read on its own, enlarged from the original photo. `area` is in the
+// pixels of a reading `width` wide.
+const LINES = [{ tall: 64, flat: false }, { tall: 90, flat: true }];
+async function readLine(worker, img, area, width, upsideDown) {
+  const out = [], tall = area.y1 - area.y0;
+  await worker.setParameters({ tessedit_pageseg_mode: "7" });
+  for (const line of LINES) {
+    const k = Math.min(line.tall / tall, 2.5), whole = prepare(img, { width: Math.round(width * k), flat: line.flat }, upsideDown);
+    const strip = Object.assign(document.createElement("canvas"), { width: Math.round((area.x1 - area.x0) * k) + 40, height: Math.round(tall * k) + 20 });
+    const ctx = strip.getContext("2d");
+    ctx.fillStyle = "#d7d7d7";
+    ctx.fillRect(0, 0, strip.width, strip.height);
+    ctx.drawImage(whole, area.x0 * k, area.y0 * k, (area.x1 - area.x0) * k, tall * k, 20, 10, (area.x1 - area.x0) * k, tall * k);
+    const { data } = await worker.recognize(strip, {}, { text: true });
+    if (data.confidence > 40) out.push(data.text.trim());
+  }
+  await worker.setParameters({ tessedit_pageseg_mode: "11" });
+  return out;
 }
 
 const legible = (words) => words.filter((w) => w.sure > 70 && /^[A-Z]{4,}$/.test(w.text)).length;
@@ -166,7 +186,7 @@ export async function readCard(photos, cf, birthDate, stale = () => false) {
   try {
     worker = await inTime(starting, 60000);
     await worker.setParameters({ tessedit_pageseg_mode: "11", user_defined_dpi: "300" });
-    const reads = { front: [], back: [], mrz: [] }, turned = {};
+    const reads = { front: [], back: [], mrz: [], record: [] }, turned = {};
     let words = 0, result = null, kind = cf ? "health" : null;
     for (const pass of PASSES) {
       for (const side of ["front", "back"]) {
@@ -189,6 +209,8 @@ export async function readCard(photos, cf, birthDate, stale = () => false) {
         const lines = await inTime(readMrz(worker, prepare(img, { width: pass.width === 1800 ? 1100 : 1700, flat: pass.flat }, turned.back)), 40000);
         reads.mrz.push(lines);
         if (parseMrz(lines) || hasIdWords(reads.front)) kind = "cie";
+        const area = kind === "cie" && birthRecordArea(reads.back[reads.back.length - 1], pass.width);
+        if (area) reads.record.push(...await inTime(readLine(worker, img, area, pass.width, turned.back), 40000));
       }
       if (!kind) break; // nothing known: more readings would not help
       result = kind === "cie" ? extractId(reads, cf, birthDate) : extract(reads, cf, birthDate);
