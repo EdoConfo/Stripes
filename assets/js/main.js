@@ -7,7 +7,7 @@ import { digitalFace } from "./digital.js";
 import { readCF, READER, stats } from "./cfcode.js";
 import { readCard, OCR_FILES } from "./ocr.js";
 
-const APP_VERSION = "12"; // same as VERSION in sw.js
+const APP_VERSION = "13"; // same as VERSION in sw.js
 import * as vault from "./vault.js";
 
 const $ = (id) => document.getElementById(id);
@@ -869,21 +869,14 @@ async function recognize(replace = false) {
   if (!target || !target.front || !target.back) return;
   $("kindNote").textContent = "Leggo le foto…";
   lastScan.text = "";
-  const cf = await findCF(target);
+  if (getField(target, "cf") && !replace) { $("kindNote").textContent = ""; return; }
+  let cf = await findCF(target);
   if (stale()) return;
-  if (!cf) {
-    lastScan.outcome = "nessun codice";
-    $("kindNote").textContent = "Nessun codice letto: scegli il tipo e completa i dati, oppure rifai la foto più da vicino.";
-    return;
-  }
-  const old = getField(target, "cf");
-  if (old && !replace) { $("kindNote").textContent = ""; return; }
-  $("kindNote").textContent = "Codice letto. Leggo il testo: può volerci un po'…";
-  const details = cfDetails(cf);
-  let text = { values: {}, check: [] }, failed = false;
+  $("kindNote").textContent = `${cf ? "Codice letto. " : ""}Leggo il testo: può volerci un po'…`;
+  let text = { kind: null, values: {}, check: [] }, failed = false;
   try {
-    text = await readCard({ front: target.front, back: target.back }, cf, details.birthDate, stale) || text;
-    lastScan.text = `testo ${text.words} parole, ${Object.keys(text.values).length} dati su 7`;
+    text = await readCard({ front: target.front, back: target.back }, cf, cf && cfDetails(cf).birthDate, stale) || text;
+    lastScan.text = `testo ${text.words} parole, ${text.kind === "cie" ? "carta d'identità, " : ""}${Object.keys(text.values).length} dati`;
   } catch (_) {
     failed = true;
     lastScan.text = "testo non disponibile";
@@ -891,33 +884,42 @@ async function recognize(replace = false) {
   // Something else may be open by now: wait for the editor to be in front.
   while (!stale() && !isTop($("editor"))) await new Promise((r) => setTimeout(r, 300));
   if (stale()) return;
+  cf = cf || text.cf;
+  if (!cf && !Object.keys(text.values).length) {
+    lastScan.outcome = "nessun codice";
+    $("kindNote").textContent = "Nessun dato letto: scegli il tipo e completa i dati, oppure rifai la foto più da vicino.";
+    return;
+  }
 
-  const fields = KINDS[target.kind === "id" ? "health" : target.kind].fields;
-  const found = { cf, ...details, ...text.values };
+  const old = getField(target, "cf");
+  // A type picked by the user stays, except a health card that turns out to be an identity card.
+  const kind = target.kind === "id" || (target.kind === "health" && text.kind === "cie") ? text.kind || "health" : target.kind;
+  const fields = KINDS[kind].fields;
+  const found = { ...(cf ? { cf, ...cfDetails(cf) } : {}), ...text.values };
   const news = fields.filter(([key]) => {
     const now = getField(target, key);
     if (!found[key] || now === found[key]) return false;
     // A value nothing confirms never replaces one that is already there.
     return !now || (replace && !text.check.includes(key));
   });
-  if (!news.some(([key]) => key === "cf") && old !== cf) news.unshift(["cf", "Codice fiscale"]);
-  const missing = fields.filter(([key]) => ["surname", "givenName", "birthPlace", "birthProvince", "expiry", "number", "institution"].includes(key) && !found[key] && !getField(target, key))
+  if (cf && !news.some(([key]) => key === "cf") && old !== cf) news.unshift(["cf", "Codice fiscale"]);
+  const missing = fields.filter(([key]) => key !== "pin" && kind === text.kind && !found[key] && !getField(target, key))
     .map(([, label]) => label.toLowerCase());
   const missed = failed ? "Lettore del testo non disponibile: serve internet la prima volta."
     : missing.length ? `Non letti con certezza: ${missing.join(", ")}.` : "";
-  if (!news.length) {
+  if (!news.length && kind === target.kind) {
     lastScan.outcome = "nessun dato nuovo";
     $("kindNote").textContent = `Nessun dato nuovo nelle foto. ${missed}`;
     return;
   }
   const line = ([key, label, , opts]) => {
     const now = getField(target, key);
-    const value = key === "cf" ? cf.replace(/^(.{3})(.{3})(.{5})(.{5})$/, "$1 $2 $3 $4") : key === "number" ? found[key].replace(/(.{5})(?=.)/g, "$1 ") : found[key];
+    const value = key === "cf" ? cf.replace(/^(.{3})(.{3})(.{5})(.{5})$/, "$1 $2 $3 $4") : key === "number" && kind === "health" ? found[key].replace(/(.{5})(?=.)/g, "$1 ") : found[key];
     return `${opts && opts.n ? opts.n + ". " : ""}${label}: ${value}${text.check.includes(key) ? " (da controllare)" : ""}${now ? `\n   ora: ${now}` : ""}`;
   };
   const right = await confirmDialog({
     title: "I dati sono giusti?",
-    text: `${news.map(line).join("\n")}\n\nConfrontali con la tessera, carattere per carattere.${missed ? `\n\n${missed}` : ""}`,
+    text: `${kind !== target.kind ? `Tipo: ${KINDS[kind].label}\n` : ""}${news.map(line).join("\n")}\n\nConfrontali con l'originale, carattere per carattere.${missed ? `\n\n${missed}` : ""}`,
     ok: "Sono giusti", cancel: "No, scarta", danger: false,
   });
   if (stale()) return;
@@ -929,9 +931,9 @@ async function recognize(replace = false) {
   }
   lastScan.outcome = "dati confermati";
   for (const [key] of news) setField(target, key, found[key]);
-  if (target.kind === "id") setKind("health");
+  if (kind !== target.kind) setKind(kind);
   else { renderFields(); refreshEditor(); }
-  $("kindNote").textContent = `Dati confermati. ${missed && missed + " "}${target.kind === "health" ? "Se non è una tessera sanitaria, cambia tipo qui sotto: i dati restano." : ""}`;
+  $("kindNote").textContent = `Dati confermati. ${missed && missed + " "}${["health", "cie"].includes(kind) ? "Se il tipo è sbagliato, cambialo qui sotto: i dati restano." : ""}`;
 }
 
 // The text reader is big: fetched once, when nothing else is going on, and kept

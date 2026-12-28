@@ -1,9 +1,14 @@
-// Reads the text printed on a health card. Everything runs on the device
+// Reads the text printed on health and identity cards. Everything runs on the device
 // (Tesseract, in assets/vendor/tesseract-7).
 //
 // Each photo is read more than once and compared with the other side and with
 // the codice fiscale. What does not agree is left out: an empty field is better
 // than a wrong one.
+
+import { toRows, cfLetters, findName, findDates, agreed, isPrinted } from "./words.js";
+import { extractId, parseMrz, hasIdWords } from "./idcard.js";
+
+export { cfLetters };
 
 const DIR = new URL("../vendor/tesseract-7/", import.meta.url).href;
 export const OCR_FILES = ["tesseract.esm.min.js", "worker.min.js", "tesseract-core-simd-lstm.js", "tesseract-core-simd-lstm.wasm", "eng.traineddata.gz"].map((f) => DIR + f);
@@ -47,63 +52,24 @@ async function readWords(worker, canvas) {
   const words = [];
   for (const b of data.blocks || []) for (const p of b.paragraphs) for (const l of p.lines) for (const w of l.words) {
     const text = clean(w.text), { x0, y0, x1, y1 } = w.bbox;
-    if (text && w.confidence > 35) words.push({ text, x0, x1, y: (y0 + y1) / 2, h: y1 - y0, sure: w.confidence });
+    if (text && w.confidence > 35) words.push({ text, raw: w.text.toUpperCase().trim(), x0, x1, y: (y0 + y1) / 2, h: y1 - y0, sure: w.confidence });
   }
   return words;
 }
 
+// The machine readable lines at the bottom of an identity card, as plain text.
+async function readMrz(worker, canvas) {
+  const y = Math.round(canvas.height * 0.62), strip = Object.assign(document.createElement("canvas"), { width: canvas.width, height: canvas.height - y });
+  strip.getContext("2d").drawImage(canvas, 0, -y);
+  await worker.setParameters({ tessedit_pageseg_mode: "6" });
+  const { data } = await worker.recognize(strip, {}, { text: true });
+  await worker.setParameters({ tessedit_pageseg_mode: "11" });
+  return data.text.toUpperCase().split("\n").map((l) => l.replace(/[^A-Z0-9<]/g, "")).filter((l) => l.length > 15);
+}
+
 const legible = (words) => words.filter((w) => w.sure > 70 && /^[A-Z]{4,}$/.test(w.text)).length;
 
-/* ---------- Words to values ---------- */
-
-// Printed on every card: never part of a name.
-const PRINTED = /^(TESSERA|SANITARIA|EUROPEA|ASSICURAZIONE|MALATTIA|REGIONE|REPUBBLICA|ITALIANA|CODICE|FISCALE|COGNOME|NOME|LUOGO|NASCITA|PROVINCIA|DATA|SCADENZA|SESSO|NUMERO|IDENTIFICAZIONE|IDENTIFICATIVO|PERSONALE|ISTITUZIONE|DELL'ISTITUZIONE|DELLA|MINISTERO|SALUTE|SSN.*|CARTA|SERVIZI|NAZIONALE)$/;
-
-function toRows(words) {
-  const rows = [];
-  for (const w of [...words].sort((a, b) => a.y - b.y)) {
-    const row = rows.find((r) => Math.abs(r.y - w.y) < Math.max(r.h, w.h) * 0.5);
-    if (row) row.words.push(w);
-    else rows.push({ y: w.y, h: w.h, words: [w] });
-  }
-  for (const r of rows) r.words.sort((a, b) => a.x0 - b.x0);
-  return rows;
-}
-
-// The three letters a surname or a name gives to the codice fiscale.
-export function cfLetters(text, given) {
-  const t = text.normalize("NFD").replace(/[^A-Z]/g, "");
-  let cons = t.replace(/[AEIOU]/g, "");
-  if (given && cons.length > 3) cons = cons[0] + cons[2] + cons[3];
-  return (cons + t.replace(/[^AEIOU]/g, "") + "XXX").slice(0, 3);
-}
-
-// Longest group of close words giving those letters.
-function findName(rows, letters, given) {
-  let best = "";
-  for (const { words } of rows) for (let i = 0; i < words.length; i++) {
-    let text = "";
-    for (let j = i; j < Math.min(words.length, i + 5); j++) {
-      const w = words[j];
-      if (!/^[A-ZÀ-Ý][A-ZÀ-Ý'-]*$/.test(w.text) || PRINTED.test(w.text)) break;
-      if (j > i && w.x0 - words[j - 1].x1 > w.h * 1.6) break;
-      text += (text ? " " : "") + w.text;
-      if (text.length > Math.max(1, best.length) && cfLetters(text, given) === letters) best = text;
-    }
-  }
-  return best;
-}
-
-function findDates(rows) {
-  const out = new Set();
-  for (const { words } of rows) {
-    for (const [, d, m, y] of words.map((w) => w.text).join(" ").matchAll(/(?<!\d)(\d{2}) ?[/.-] ?(\d{2}) ?[/.-] ?(\d{4})(?!\d)/g)) {
-      const t = new Date(Date.UTC(+y, m - 1, +d));
-      if (t.getUTCMonth() === m - 1 && t.getUTCDate() === +d) out.add(`${d}/${m}/${y}`);
-    }
-  }
-  return out;
-}
+/* ---------- Health card ---------- */
 
 function findNumber(rows) {
   for (const { words } of rows) {
@@ -125,7 +91,7 @@ function findPlace(rows) {
   const near = rows.filter((r) => Math.abs(r.y - label.y) < label.h * 1.9)
     .sort((a, b) => Math.abs(a.y - label.y) - Math.abs(b.y - label.y));
   for (const { words } of near) {
-    const start = Math.max(-1, ...words.map((w, i) => (PRINTED.test(w.text) ? i : -1))) + 1;
+    const start = Math.max(-1, ...words.map((w, i) => (isPrinted(w.text) ? i : -1))) + 1;
     const value = [];
     for (const w of words.slice(start)) {
       if (w.x0 < label.x1 || !/^[A-ZÀ-Ý][A-ZÀ-Ý'-]*$/.test(w.text)) continue;
@@ -144,14 +110,6 @@ function findProvince(rows) {
   const hit = label && all.filter((w) => Math.abs(w.y - label.y) < label.h * 0.9 && w.x0 > label.x1 && /^[A-Z]{2}$/.test(w.text) && w.sure > 60)
     .sort((a, b) => a.x0 - b.x0)[0];
   return hit ? hit.text : "";
-}
-
-// Value read the same way at least twice, and more often than any other.
-function agreed(values) {
-  const votes = new Map();
-  for (const v of values) if (v) votes.set(v, (votes.get(v) || 0) + 1);
-  const [first, second] = [...votes].sort((a, b) => b[1] - a[1]);
-  return first && first[1] >= 2 && (!second || second[1] < first[1]) ? first[0] : "";
 }
 
 // `reads`: { front: [rows, …], back: [rows, …] }, one entry per reading.
@@ -194,6 +152,8 @@ const inTime = (promise, ms) => {
   return Promise.race([promise, new Promise((_, no) => { timer = setTimeout(() => no(new Error("timeout")), ms); })]).finally(() => clearTimeout(timer));
 };
 
+// Returns { kind, cf, values, check, words }; kind is null when the document is
+// neither a health nor an identity card. `cf` comes from the barcode, if read.
 // `stale()` tells when the result is no longer wanted. Throws if the reader
 // cannot start (first use offline, for example).
 export async function readCard(photos, cf, birthDate, stale = () => false) {
@@ -206,8 +166,8 @@ export async function readCard(photos, cf, birthDate, stale = () => false) {
   try {
     worker = await inTime(starting, 60000);
     await worker.setParameters({ tessedit_pageseg_mode: "11", user_defined_dpi: "300" });
-    const reads = { front: [], back: [] }, turned = {};
-    let words = 0, result = null;
+    const reads = { front: [], back: [], mrz: [] }, turned = {};
+    let words = 0, result = null, kind = cf ? "health" : null;
     for (const pass of PASSES) {
       for (const side of ["front", "back"]) {
         if (stale()) return null;
@@ -223,12 +183,21 @@ export async function readCard(photos, cf, birthDate, stale = () => false) {
         words = Math.max(words, legible(found));
         reads[side].push(toRows(found));
       }
-      result = extract(reads, cf, birthDate);
-      if (Object.keys(result.values).length === 7 && result.check.length === 2) break;
+      const health = [...reads.front, ...reads.back].some((rows) => rows.some((r) => r.words.some((w) => /^(SANITARIA|MALATTIA)$/.test(w.text))));
+      if (!health) {
+        const img = await load(photos.back);
+        const lines = await inTime(readMrz(worker, prepare(img, { width: pass.width === 1800 ? 1100 : 1700, flat: pass.flat }, turned.back)), 40000);
+        reads.mrz.push(lines);
+        if (parseMrz(lines) || hasIdWords(reads.front)) kind = "cie";
+      }
+      if (!kind) break; // nothing known: more readings would not help
+      result = kind === "cie" ? extractId(reads, cf, birthDate) : extract(reads, cf, birthDate);
+      if (kind === "cie" ? result.complete : Object.keys(result.values).length === 7 && result.check.length === 2) break;
     }
+    if (!result) return { kind, cf, values: {}, check: [], words };
     // Too blurred to trust what only one side says: a name could lose a letter.
     if (words < 8) for (const key of result.check.splice(0)) delete result.values[key];
-    return { ...result, words };
+    return { kind, cf: cf || result.cf || null, values: result.values, check: result.check, words };
   } finally {
     if (worker) worker.terminate();
     else starting.then((w) => w.terminate(), () => {});

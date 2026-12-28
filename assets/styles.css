@@ -375,7 +375,7 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 }
 @keyframes pop { from { transform: scale(.94); opacity: 0; } }
 .dialog h3 { margin: 0 0 8px; font-size: 18px; }
-.dialog p { margin: 0 0 18px; color: var(--muted); white-space: pre-line; }
+.dialog p { max-height: 58vh; margin: 0 0 18px; overflow-y: auto; color: var(--muted); white-space: pre-line; }
 .dialog-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .dialog.info .dialog-actions { grid-template-columns: 1fr; }
 

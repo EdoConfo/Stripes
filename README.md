@@ -48,7 +48,7 @@ Scritta in Vanilla HTML, CSS e JavaScript, senza framework e senza build.
 ## 🛠 Tech Stack
 
 - **HTML5 + CSS3 vanilla**: Custom Properties, Grid, container queries, tema chiaro/scuro automatico, safe area iOS.
-- **JavaScript ES Modules**: `main.js` (interfaccia), `codes.js` (lettura e generazione dei codici), `brands.js` (catalogo e colori), `kinds.js` (tipi di documento e controlli), `scan.js` (ritaglio), `cfcode.js` (codice a barre del codice fiscale), `ocr.js` (testo stampato), `digital.js` (versioni digitali), `vault.js` (cifratura e biometria), `store.js` (IndexedDB).
+- **JavaScript ES Modules**: `main.js` (interfaccia), `codes.js` (lettura e generazione dei codici), `brands.js` (catalogo e colori), `kinds.js` (tipi di documento e controlli), `scan.js` (ritaglio), `cfcode.js` (codice a barre del codice fiscale), `ocr.js`, `words.js` e `idcard.js` (testo stampato), `digital.js` (versioni digitali), `vault.js` (cifratura e biometria), `store.js` (IndexedDB).
 - **Librerie incluse nel repo** (`assets/vendor`, nessuna CDN):
   - [bwip-js](https://github.com/metafloor/bwip-js) (MIT): genera i codici in SVG.
   - [ZXing-js](https://github.com/zxing-js/library) (Apache-2.0): legge i codici quando il browser non ha `BarcodeDetector`, per esempio Safari su iOS.
