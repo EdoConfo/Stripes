@@ -4,19 +4,22 @@
    - HTML / navigations: cache-first. Updates arrive only as a whole new version.
    - Other same-origin files: cache-first.
    Bump VERSION (and the ?v= in index.html / ASSETS) whenever assets change. */
-const VERSION = "10";
+const VERSION = "11";
 const CACHE = "stripes-" + VERSION;
+// Text reader: large and never changing, so it outlives the versions.
+const READER_CACHE = "stripes-reader-7", READER_DIR = "/assets/vendor/tesseract-7/";
 const ASSETS = [
   "./",
   "./index.html",
   "./manifest.webmanifest",
   "./assets/styles.css?v=8",
-  "./assets/js/main.js?v=9",
+  "./assets/js/main.js?v=10",
   "./assets/js/brands.js",
   "./assets/js/cfcode.js",
   "./assets/js/codes.js",
   "./assets/js/digital.js",
   "./assets/js/kinds.js",
+  "./assets/js/ocr.js",
   "./assets/js/scan.js",
   "./assets/js/store.js",
   "./assets/js/vault.js",
@@ -46,7 +49,7 @@ self.addEventListener("install", (e) => {
 self.addEventListener("activate", (e) => {
   e.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k.startsWith("stripes-") && k !== CACHE).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => k.startsWith("stripes-") && k !== CACHE && k !== READER_CACHE).map((k) => caches.delete(k))))
       .then(() => self.clients.claim())
   );
 });
@@ -71,7 +74,7 @@ self.addEventListener("fetch", (e) => {
     caches.match(req).then((hit) => hit || fetch(req).then((res) => {
       if (res.ok) {
         const copy = res.clone();
-        caches.open(CACHE).then((c) => c.put(req, copy));
+        caches.open(url.pathname.includes(READER_DIR) ? READER_CACHE : CACHE).then((c) => c.put(req, copy));
       }
       return res;
     }))
