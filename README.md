@@ -52,7 +52,7 @@ Scritta in Vanilla HTML, CSS e JavaScript, senza framework e senza build.
 - **Librerie incluse nel repo** (`assets/vendor`, nessuna CDN):
   - [bwip-js](https://github.com/metafloor/bwip-js) (MIT): genera i codici in SVG.
   - [ZXing-js](https://github.com/zxing-js/library) (Apache-2.0): legge i codici quando il browser non ha `BarcodeDetector`, per esempio Safari su iOS.
-- **PWA**: manifest, icone maskable, Service Worker con precache (cache-first, HTML aggiornato in background).
+- **PWA**: manifest, icone maskable, Service Worker con precache (cache-first, aggiornata solo per versioni intere).
 
 ---
 
@@ -66,7 +66,7 @@ python3 -m http.server 8000
 
 Poi apri `http://localhost:8000`. La fotocamera richiede HTTPS oppure `localhost`.
 
-Quando modifichi un asset, aumenta `VERSION` in `sw.js` e il `?v=` in `index.html` e nella lista `ASSETS`, così i dispositivi scaricano la nuova versione.
+Quando modifichi un asset, aumenta `VERSION` in `sw.js` (e `APP_VERSION` in `main.js`) e il `?v=` in `index.html` e nella lista `ASSETS`, così i dispositivi scaricano la nuova versione.
 
 ## 🌐 Deploy
 

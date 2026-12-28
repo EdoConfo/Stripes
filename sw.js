@@ -1,17 +1,17 @@
 "use strict";
 /* Stripes service worker.
    - Everything the app needs is precached on install, so it opens offline.
-   - HTML / navigations: cache-first, refreshed in the background.
+   - HTML / navigations: cache-first. Updates arrive only as a whole new version.
    - Other same-origin files: cache-first.
    Bump VERSION (and the ?v= in index.html / ASSETS) whenever assets change. */
-const VERSION = "9";
+const VERSION = "10";
 const CACHE = "stripes-" + VERSION;
 const ASSETS = [
   "./",
   "./index.html",
   "./manifest.webmanifest",
   "./assets/styles.css?v=8",
-  "./assets/js/main.js?v=8",
+  "./assets/js/main.js?v=9",
   "./assets/js/brands.js",
   "./assets/js/cfcode.js",
   "./assets/js/codes.js",
@@ -32,7 +32,13 @@ const ASSETS = [
 self.addEventListener("install", (e) => {
   e.waitUntil(
     caches.open(CACHE)
-      .then((c) => c.addAll(ASSETS.map((u) => new Request(u, { cache: "reload" }))))
+      .then((c) => Promise.all(ASSETS.map(async (u) => {
+        // The host may keep serving old files for minutes: a query it has never
+        // seen forces the new ones, so a version is never a mix of two.
+        const res = await fetch(u + (u.includes("?") ? "&" : "?") + "sw=" + VERSION, { cache: "reload" });
+        if (!res.ok) throw new Error(u + " " + res.status);
+        await c.put(u, res);
+      })))
       .then(() => self.skipWaiting())
   );
 });
@@ -52,20 +58,11 @@ self.addEventListener("fetch", (e) => {
   if (url.origin !== self.location.origin) return;
 
   if (req.mode === "navigate") {
-    // Cache-first: the app opens instantly even offline or on a dead
-    // connection; a fresh copy is fetched in the background for next time.
-    const refresh = fetch(req).then((res) => {
-      if (res.ok && !res.redirected) {
-        const copy = res.clone();
-        caches.open(CACHE).then((c) => c.put("./index.html", copy));
-      }
-      return res;
-    });
-    e.waitUntil(refresh.catch(() => {}));
+    // Cache-first: the app opens instantly even offline or on a dead connection.
     e.respondWith(
       caches.match("./index.html", { ignoreSearch: true })
         .then((hit) => hit || caches.match("./", { ignoreSearch: true }))
-        .then((hit) => hit || refresh)
+        .then((hit) => hit || fetch(req))
     );
     return;
   }

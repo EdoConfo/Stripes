@@ -11,6 +11,10 @@
 // and only if separate rows of the picture agree on it.
 import { cfValid } from "./kinds.js";
 
+export const READER = 3;
+// How the last readings went, without any personal data (shown in Informazioni).
+export const stats = { likeness: 0, reads: 0 };
+
 const PATTERNS = {
   0: "000110100", 1: "100100001", 2: "001100001", 3: "101100000", 4: "000110001", 5: "100110000", 6: "001110000",
   7: "000100101", 8: "100100100", 9: "001100100", A: "100001001", B: "001001001", C: "101001000", D: "000011001",
@@ -121,6 +125,7 @@ function decodeRow(dark) {
         if (!fit || score > fit.score) fit = { a, w, score };
       }
     }
+    if (fit) stats.likeness = Math.max(stats.likeness, fit.score / 2);
     if (!fit || fit.score < 1.4) continue;
     sample(dark, fit.a, fit.w);
     if (classify(set).ch !== "*") continue;
@@ -168,6 +173,7 @@ export function readCF(canvas, rows = 8) {
     for (const row of [dark, dark.slice().reverse()]) { // the card may be upside down
       const r = decodeRow(row);
       if (!r) continue;
+      stats.reads++;
       if (seen.some((s) => s.text === r.text && Math.abs(s.y - y) >= strip)) return r.text;
       seen.push({ text: r.text, y });
     }

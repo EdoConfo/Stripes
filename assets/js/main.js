@@ -4,7 +4,9 @@ import { allCards, putCard, putCards, deleteCard, deleteCards, newId, requestPer
 import { KINDS, SECTIONS, DEFAULT_KIND, SIDES, kindOf, isDoc, getField, setField, checkField, prettyField, cfValid, cfDetails } from "./kinds.js";
 import { CardFinder, cropImage, quadShift, thumbDiff } from "./scan.js";
 import { digitalFace } from "./digital.js";
-import { readCF } from "./cfcode.js";
+import { readCF, READER, stats } from "./cfcode.js";
+
+const APP_VERSION = "10"; // same as VERSION in sw.js
 import * as vault from "./vault.js";
 
 const $ = (id) => document.getElementById(id);
@@ -806,6 +808,7 @@ function renderFields() {
 }
 
 function noteCode(target, canvas) {
+  lastScan.card = `${canvas.width}×${canvas.height}`;
   if (target.scannedCF) return;
   try {
     // Two pictures must give the same code before it is trusted.
@@ -814,6 +817,11 @@ function noteCode(target, canvas) {
     if (cf) target.seenCF = cf;
   } catch (_) { /* unreadable: other frames or the user */ }
 }
+
+const lastScan = { video: "", card: "", outcome: "" };
+const scanReport = () => `Versione ${APP_VERSION}, lettore ${READER}` + (lastScan.outcome
+  ? `\nUltima scansione: ${lastScan.outcome}; video ${lastScan.video || "no"}, carta ${lastScan.card}, barre ${Math.round(stats.likeness * 100)}%, letture ${stats.reads}`
+  : "");
 
 async function findCF(target) {
   if (target.scannedCF) return target.scannedCF;
@@ -847,20 +855,37 @@ async function recognize(replace = false) {
   const cf = await findCF(target);
   if (draft !== target) return;
   if (!cf) {
+    lastScan.outcome = "nessun codice";
     $("kindNote").textContent = "Nessun codice letto: scegli il tipo e completa i dati, oppure rifai la foto più da vicino.";
     return;
   }
+  // Nothing is filled in until the user has compared it with the original.
   const old = getField(target, "cf");
-  const overwrite = replace && old && old !== cf && await confirmDialog({
-    title: "Sostituire il codice fiscale?", text: `Ora c'è: ${old}\nLetto dalla foto: ${cf}`, ok: "Sostituisci", danger: false,
+  if (old === cf) {
+    lastScan.outcome = "codice già presente";
+    $("kindNote").textContent = "Il codice nella foto è uguale a quello già scritto.";
+    return;
+  }
+  if (old && !replace) { $("kindNote").textContent = ""; return; }
+  const right = await confirmDialog({
+    title: "È questo il codice fiscale?",
+    text: `${cf.replace(/^(.{3})(.{3})(.{5})(.{5})$/, "$1 $2 $3 $4")}\n\nConfrontalo con la tessera, carattere per carattere.${old ? `\nOra c'è scritto: ${old}` : ""}`,
+    ok: "È giusto", cancel: "No, scarta", danger: false,
   });
   if (draft !== target) return;
-  for (const [key, v] of Object.entries({ cf, ...cfDetails(cf) })) if (overwrite || !getField(target, key)) setField(target, key, v);
+  if (!right) {
+    lastScan.outcome = "codice scartato";
+    target.scannedCF = target.seenCF = null;
+    $("kindNote").textContent = "Lettura scartata: non ho compilato nulla. Scegli il tipo e scrivi i dati a mano.";
+    return;
+  }
+  lastScan.outcome = "codice confermato";
+  for (const [key, v] of Object.entries({ cf, ...cfDetails(cf) })) setField(target, key, v);
   if (target.kind === "id") setKind("health");
   else { renderFields(); refreshEditor(); }
   $("kindNote").textContent = target.kind === "health"
-    ? "Codice fiscale letto: confrontalo con la tessera. Se non è una tessera sanitaria, cambia tipo qui sotto: i dati restano."
-    : "Codice fiscale letto: confrontalo con l'originale.";
+    ? "Codice fiscale confermato. Se non è una tessera sanitaria, cambia tipo qui sotto: i dati restano."
+    : "Codice fiscale confermato.";
 }
 $("btnReread").addEventListener("click", () => {
   if (!draft.front || !draft.back) { toast("Servono prima le due foto"); return; }
@@ -936,7 +961,7 @@ function watchCard() {
       if (quad && !draft.scannedCF && turn++ % 2 === 0) {
         const card = finder.read();
         if (card) noteCode(draft, card);
-        if (draft.scannedCF) toast("Codice fiscale letto");
+        if (draft.scannedCF) toast("Codice a barre letto");
       }
       if (still >= 4) {
         taken = thumb;
@@ -964,6 +989,7 @@ async function openShot(side) {
   }
   const el = $("shot");
   shotSide = side;
+  Object.assign(stats, { likeness: 0, reads: 0 });
   showShotSide();
   openOverlay(el, stopShot);
   try {
@@ -980,6 +1006,7 @@ async function openShot(side) {
 
 function takeShot() {
   const { photo, canvas, cropped } = finder.shoot();
+  lastScan.video = `${$("shotVideo").videoWidth}×${$("shotVideo").videoHeight}`;
   if (draft[shotSide]) draft.scannedCF = draft.seenCF = null; // retaken: read the new photo
   draft[shotSide] = photo;
   noteCode(draft, canvas);
@@ -1333,7 +1360,7 @@ $("mAbout").addEventListener("click", async () => {
   await closeTop();
   confirmDialog({
     title: "Stripes",
-    text: "Carte e documenti restano solo su questo dispositivo: nessun account, nessun server. Documenti e Pagamento sono cifrati.\n\nI documenti sono promemoria personali, senza valore ufficiale.\n\nFunziona offline. Aggiungila alla schermata Home per usarla come un'app, ed esporta un backup ogni tanto.",
+    text: scanReport() + "\n\nCarte e documenti restano solo su questo dispositivo: nessun account, nessun server. Documenti e Pagamento sono cifrati.\n\nI documenti sono promemoria personali, senza valore ufficiale.\n\nFunziona offline. Aggiungila alla schermata Home per usarla come un'app, ed esporta un backup ogni tanto.",
     ok: "",
     cancel: "Ok",
   });
@@ -1357,5 +1384,12 @@ async function boot() {
 boot();
 
 if ("serviceWorker" in navigator && location.protocol !== "file:") {
-  navigator.serviceWorker.register("sw.js").catch(() => {});
+  // A new version took over: load it now, unless something is open.
+  let controlled = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.addEventListener("controllerchange", () => {
+    if (controlled && !stack.length && !switching) location.reload();
+    else if (controlled) toast("Nuova versione pronta: chiudi e riapri l'app");
+    controlled = true;
+  });
+  navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).catch(() => {});
 }
