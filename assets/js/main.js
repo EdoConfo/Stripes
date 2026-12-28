@@ -7,7 +7,7 @@ import { digitalFace } from "./digital.js";
 import { readCF, READER, stats } from "./cfcode.js";
 import { readCard, OCR_FILES } from "./ocr.js";
 
-const APP_VERSION = "13"; // same as VERSION in sw.js
+const APP_VERSION = "14"; // same as VERSION in sw.js
 import * as vault from "./vault.js";
 
 const $ = (id) => document.getElementById(id);

@@ -58,33 +58,98 @@ export const hasIdWords = (reads) => reads.some((rows) => {
   return ["IDENTITY", "MUNICIPALITY", "SURNAME", "NATIONALITY", "HEIGHT"].filter((w) => words.includes(w)).length >= 2;
 });
 
-// The value printed right below a label, up to the next column.
-function below(rows, label) {
-  const row = rows.find((r) => r.words.some((w) => label.test(w.text)));
-  if (!row) return "";
-  const at = row.words.find((w) => label.test(w.text));
-  const next = rows.filter((r) => r.y > at.y + at.h * 0.8 && r.y < at.y + at.h * 5.5).sort((a, b) => a.y - b.y)[0];
-  if (!next) return "";
-  const value = [];
-  for (const w of next.words) {
-    if (w.x0 < at.x0 - at.h * 2) continue;
-    if (value.length ? w.x0 - value[value.length - 1].x1 > w.h * 1.8 : w.x0 > at.x0 + at.h * 6) break;
-    value.push(w);
+// The labels are tiny and often unreadable, while the values are not. So each
+// value is looked for below its label first, then by where it is and what it
+// looks like.
+
+const STREET = /^(VIA|VIALE|V\.LE|PIAZZA|PIAZZALE|P\.ZZA|CORSO|C\.SO|LARGO|STRADA|VICOLO|CONTRADA|C\.DA|LOCALIT.*|LOC\.|FRAZIONE|FRAZ\.|BORGO|CALLE|SALITA|TRAVERSA|LUNGO\w*)$/;
+
+// Runs of close words: { text, words, x0, x1, y, h, sure }.
+function groupsOf(rows) {
+  const out = [];
+  for (const { words } of rows) {
+    let run = [];
+    const close = () => {
+      if (run.length) out.push({ text: run.map((w) => w.raw).join(" "), words: run, x0: run[0].x0, x1: run[run.length - 1].x1, y: run[0].y, h: Math.max(...run.map((w) => w.h)), sure: Math.min(...run.map((w) => w.sure)) });
+      run = [];
+    };
+    for (const w of words) {
+      if (run.length && w.x0 - run[run.length - 1].x1 > Math.max(w.h, run[run.length - 1].h) * 1.8) close();
+      if (STREET.test(w.raw) && /\d/.test(run.map((r) => r.raw).join(""))) close(); // an address starts here
+      run.push(w);
+    }
+    close();
   }
-  return value.length && value.every((w) => w.sure > 75 && !isPrinted(w.text)) ? value.map((w) => w.raw).join(" ") : "";
+  return out;
+}
+const isLabel = (g) => g.words.filter((w) => isPrinted(w.text)).length > g.words.length / 3;
+
+// The group right below the one holding a label word.
+function below(groups, label) {
+  const at = groups.find((g) => g.words.some((w) => label.test(w.text)));
+  if (!at) return "";
+  const next = groups.filter((g) => g.y > at.y + at.h * 0.8 && g.y < at.y + at.h * 5.5 && Math.abs(g.x0 - at.x0) < at.h * 5)
+    .sort((a, b) => a.y - b.y)[0];
+  return next && next.sure > 50 && !isLabel(next) ? next.text : "";
+}
+
+const DATE = /(\d{2}) ?[./-] ?(\d{2}) ?[./-] ?(\d{4})/;
+const rowOf = (groups, date) => groups.find((g) => { const m = g.text.match(DATE); return m && `${m[1]}/${m[2]}/${m[3]}` === date; });
+
+// One spelling for the same place, so that readings can be compared: "ROMA (RM)".
+function tidyPlace(text) {
+  const t = text.replace(DATE, "").replace(/[^A-ZÀ-Ý'() -]/g, "").replace(/\s+/g, " ").trim();
+  const m = t.match(/^(.{2,}?) ?\(? ?([A-Z]{2}) ?\)?$/);
+  if (m && /[()]/.test(t)) return `${m[1].replace(/[()]/g, "").trim()} (${m[2]})`;
+  return t.replace(/^[^A-ZÀ-Ý]+/, "");
 }
 
 // "ROMA (RM) 01.01.1980": what comes before the birth date.
-function placeBefore(rows, birthDate) {
-  for (const { words } of rows) {
-    const i = words.findIndex((w) => w.text.replace(/[.-]/g, "/") === birthDate);
-    if (i < 1) continue;
-    let from = i;
-    while (from > 0 && words[from].x0 - words[from - 1].x1 < words[from].h * 1.8) from--;
-    const place = words.slice(from, i);
-    if (place.length && place.every((w) => w.sure > 75)) return place.map((w) => w.raw).join(" ");
+function findBirthPlace(groups, birth, expiry) {
+  const at = rowOf(groups, birth);
+  if (at) {
+    const before = at.text.slice(0, at.text.search(DATE)).trim();
+    const left = groups.filter((g) => g !== at && Math.abs(g.y - at.y) < at.h * 0.7 && g.x1 <= at.x0 && !isLabel(g)).sort((a, b) => b.x1 - a.x1)[0];
+    const place = tidyPlace(before || (left ? left.text : ""));
+    if (place.length > 1) return place;
   }
-  return "";
+  const end = rowOf(groups, expiry);
+  const withProvince = groups.find((g) => /[A-Z]{2,} ?\([A-Z]{2}\)?/.test(g.text) && !isLabel(g) && (!end || g.y < end.y));
+  return tidyPlace(withProvince ? withProvince.text : below(groups, /^(LUOGO|PLACE)$/));
+}
+
+// A number between the line of the birth date and the one of the expiry date.
+function findHeight(groups, birth, expiry) {
+  const from = rowOf(groups, birth), to = rowOf(groups, expiry);
+  const hits = new Set(groups.filter((g) => (!from || g.y > from.y + from.h * 0.7) && (!to || g.y < to.y - to.h * 0.7))
+    .flatMap((g) => g.words.map((w) => w.text.replace(/^1[.,](\d\d)$/, "1$1"))).filter((t) => /^(1\d\d|2[0-2]\d)$/.test(t)));
+  if ((from || to) && hits.size === 1) return [...hits][0];
+  return (below(groups, /^(STATURA|HEIGHT)$/).match(/^\d{2,3}$/) || [""])[0];
+}
+
+// The birth record ends with the year of birth ("123 P1 SA 1980").
+function findBirthRecord(groups, birth) {
+  const tidy = (t) => t.replace(/ - /g, " ").replace(/[^A-Z0-9)]+$/, "")
+    .replace(/^[0-9OQDILZSGB]+(?= )/, (n) => (/\d/.test(n) ? digits(n) : n));
+  const text = below(groups, /^(E?STREMI?|ATTO)$/);
+  if (/\d/.test(text)) return tidy(text);
+  const year = birth && birth.slice(6);
+  const hits = year ? groups.filter((g) => new RegExp(`(^|\\D)${year}$`).test(tidy(g.text)) && /\d.*\d{4}$/.test(tidy(g.text)) && !DATE.test(g.text) && !g.text.includes("<") && tidy(g.text).length > 5 && g.sure > 45) : [];
+  return hits.length === 1 ? tidy(hits[0].text) : "";
+}
+
+// Without its label: the line right above the surname.
+function findIssuer(groups, surname) {
+  const named = below(groups, /^(COMUNE|MUNICIPALITY)$/);
+  const at = !named && surname && groups.find((g) => g.text === surname);
+  const above = at && groups.filter((g) => g.y < at.y - at.h && g.y > at.y - at.h * 6 && Math.abs(g.x0 - at.x0) < at.h && g.h > at.h * 0.75 && !isLabel(g)).sort((a, b) => b.y - a.y)[0];
+  return named || (above && above.sure > 60 && /^[A-ZÀ-Ý' ]{2,}$/.test(above.text) ? above.text : "");
+}
+
+function findAddress(groups) {
+  const street = groups.filter((g) => g.words.length > 1 && STREET.test(g.words[0].raw));
+  if (street.length === 1 && street[0].sure > 50) return street[0].text;
+  return below(groups, /^(INDIRIZZO|RESIDENZA|RESIDENCE)$/);
 }
 
 const single = (rows, re) => {
@@ -122,14 +187,14 @@ export function extractId(reads, barcodeCF, barcodeBirth) {
     add("givenName", given, sure);
   }
   // Two letters, five digits, two letters: an "O" among the digits is a zero.
-  const number = agreed(front.map((rows) => {
-    const hits = new Set(rows.flatMap((r) => r.words.map((w) => w.text)).filter((t) => /^C[A-Z][A-Z0-9]{5}[A-Z]{2}$/.test(t))
-      .map((t) => t.slice(0, 2) + digits(t.slice(2, 7)) + t.slice(7)).filter((t) => /^..\d{5}..$/.test(t)));
-    return hits.size === 1 ? [...hits][0] : "";
-  }));
-  add("number", number, !!number && numberInMrz(all, number));
+  const numbers = front.map((rows) => new Set(rows.flatMap((r) => r.words.map((w) => w.text)).filter((t) => /^C[A-Z][A-Z0-9]{5}[A-Z]{2}$/.test(t))
+    .map((t) => t.slice(0, 2) + digits(t.slice(2, 7)) + t.slice(7)).filter((t) => /^..\d{5}..$/.test(t))));
+  const confirmed = [...new Set(numbers.flatMap((n) => [...n]))].filter((n) => numberInMrz(all, n));
+  if (confirmed.length === 1) add("number", confirmed[0], true);
+  else add("number", agreed(numbers.map((n) => (n.size === 1 ? [...n][0] : ""))));
 
-  if (birth) add("birthPlace", agreed(front.map((rows) => placeBefore(rows, birth))));
+  const frontGroups = front.map(groupsOf), backGroups = back.map(groupsOf);
+  add("birthPlace", agreed(frontGroups.map((g) => findBirthPlace(g, birth, expiry))));
   const now = new Date(), past = (d) => new Date(+d.slice(6), d.slice(3, 5) - 1, +d.slice(0, 2)) <= now;
   if (birth && expiry) {
     add("issued", agreed(front.map((rows) => {
@@ -137,10 +202,10 @@ export function extractId(reads, barcodeCF, barcodeBirth) {
       return left.length === 1 ? left[0] : "";
     })));
   }
-  add("issuer", agreed(front.map((rows) => below(rows, /^(COMUNE|MUNICIPALITY)$/))));
-  add("height", agreed(front.map((rows) => below(rows, /^(STATURA|HEIGHT)$/))).match(/^\d{2,3}$/)?.[0]);
+  add("issuer", agreed(frontGroups.map((g) => findIssuer(g, values.surname))));
+  add("height", agreed(frontGroups.map((g) => findHeight(g, birth, expiry))));
   add("can", agreed(front.map((rows) => single(rows, /^\d{6}$/))));
-  add("birthRecord", agreed(back.map((rows) => below(rows, /^ESTREMI$/))));
-  add("address", agreed(back.map((rows) => below(rows, /^INDIRIZZO$/))));
+  add("birthRecord", agreed(backGroups.map((g) => findBirthRecord(g, birth))));
+  add("address", agreed(backGroups.map(findAddress)));
   return { cf, values, check, complete: !!cf && EXPECTED.every((key) => values[key]) };
 }
