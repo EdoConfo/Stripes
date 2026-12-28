@@ -444,6 +444,7 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .card-face[data-kind="health"] { background: linear-gradient(160deg, #D9EEF6, #A9D6EA 60%, #BFE3D6); color: #0F3550; }
 .card-face[data-kind="passport"] { background: linear-gradient(150deg, #7E2C3D, #5C1B2A); color: #F2DDB0; }
 
+.reread { margin-top: 12px; }
 .editor-digital { max-width: 340px; margin: 4px auto 18px; }
 .chips.wrap { flex-wrap: wrap; overflow: visible; }
 .chip.plain { padding: 0 14px; }

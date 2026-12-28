@@ -173,7 +173,8 @@ export function straighten(source, quad, maxSide = OUT) {
   return out;
 }
 
-const toPhoto = (canvas) => canvas.toDataURL("image/jpeg", 0.88);
+// The canvas goes along: codes read better before JPEG compression.
+const result = (canvas, cropped) => ({ photo: canvas.toDataURL("image/jpeg", 0.88), canvas, cropped });
 
 // Gallery photo: cropped when the card is found, otherwise kept whole.
 export function cropImage(img) {
@@ -181,10 +182,10 @@ export function cropImage(img) {
   const c = canvasOf(img.naturalWidth * k, img.naturalHeight * k);
   ctxOf(c).drawImage(img, 0, 0, c.width, c.height);
   const quad = detectCard(c);
-  if (quad) return { photo: toPhoto(straighten(c, quad)), cropped: true };
+  if (quad) return result(straighten(c, quad), true);
   const s = Math.min(1, OUT / Math.max(c.width, c.height)), whole = canvasOf(c.width * s, c.height * s);
   ctxOf(whole).drawImage(c, 0, 0, whole.width, whole.height);
-  return { photo: toPhoto(whole), cropped: false };
+  return result(whole, false);
 }
 
 /* ---------- Live camera ---------- */
@@ -232,14 +233,21 @@ export class CardFinder {
     return { quad: quad && quad.map(toScreen), thumb };
   }
 
+  // Straightened card from the live picture, for reading codes; null without edges.
+  read() {
+    const { canvas, guide } = this.grab(1600);
+    const quad = detectCard(canvas, guide);
+    return quad && straighten(canvas, quad);
+  }
+
   // Full quality photo: straightened, or cut along the frame if no edges show.
   shoot() {
     const { canvas, guide } = this.grab(2400);
     const quad = detectCard(canvas, guide);
-    if (quad) return { photo: toPhoto(straighten(canvas, quad)), cropped: true };
+    if (quad) return result(straighten(canvas, quad), true);
     const s = Math.min(1, OUT / guide.w), c = canvasOf(guide.w * s, guide.h * s);
     ctxOf(c).drawImage(canvas, guide.x, guide.y, guide.w, guide.h, 0, 0, c.width, c.height);
-    return { photo: toPhoto(c), cropped: false };
+    return result(c, false);
   }
 }
 

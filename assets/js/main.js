@@ -4,6 +4,7 @@ import { allCards, putCard, putCards, deleteCard, deleteCards, newId, requestPer
 import { KINDS, SECTIONS, DEFAULT_KIND, SIDES, kindOf, isDoc, getField, setField, checkField, prettyField, cfValid, cfDetails } from "./kinds.js";
 import { CardFinder, cropImage, quadShift, thumbDiff } from "./scan.js";
 import { digitalFace } from "./digital.js";
+import { readCF } from "./cfcode.js";
 import * as vault from "./vault.js";
 
 const $ = (id) => document.getElementById(id);
@@ -747,7 +748,7 @@ function renderKind() {
     b.className = "chip plain" + (kind === draft.kind ? " selected" : "");
     b.setAttribute("aria-pressed", kind === draft.kind);
     b.textContent = other.short || other.label;
-    b.addEventListener("click", () => { $("kindNote").textContent = ""; setKind(kind); });
+    b.addEventListener("click", () => { setKind(kind); $("kindNote").textContent = ""; });
     chips.append(b);
   }
   renderFields();
@@ -799,31 +800,56 @@ function renderFields() {
   box.append(add);
 }
 
-// Reads what can be read from the photos. For now: the codice fiscale barcode.
-// Only fills empty fields, and the type stays one tap away.
-async function recognize() {
-  const target = draft;
-  if (!target || !target.front || !target.back || editingId) return;
+function noteCode(target, canvas) {
+  if (target.scannedCF) return;
+  try { target.scannedCF = readCF(canvas); } catch (_) { /* unreadable: other frames or the user */ }
+}
+
+async function findCF(target) {
+  if (target.scannedCF) return target.scannedCF;
   for (const side of ["back", "front"]) {
-    let r = null;
+    if (!target[side]) continue;
     try {
       const img = new Image();
       img.src = target[side];
       await img.decode();
-      r = await scanImage(img);
+      const c = document.createElement("canvas");
+      c.width = img.naturalWidth;
+      c.height = img.naturalHeight;
+      c.getContext("2d", { willReadFrequently: true }).drawImage(img, 0, 0);
+      const own = readCF(c, 14);
+      if (own) return own;
+      const r = await scanImage(img);
+      const cf = r ? r.value.replace(/[^A-Z0-9]/gi, "").toUpperCase() : "";
+      if (cfValid(cf)) return cf;
     } catch (_) { /* unreadable photo: the user types the values */ }
-    if (draft !== target) return;
-    const cf = r ? r.value.replace(/[^A-Z0-9]/gi, "").toUpperCase() : "";
-    if (!cfValid(cf)) continue;
-    const found = { cf, ...cfDetails(cf) };
-    for (const [key, v] of Object.entries(found)) if (!getField(target, key)) setField(target, key, v);
-    if (target.kind === "id") setKind("health");
-    else { renderFields(); refreshEditor(); }
-    $("kindNote").textContent = "Letto il codice fiscale. Se non è una tessera sanitaria, cambia tipo qui sotto: i dati restano.";
+  }
+  return null;
+}
+
+// Reads what can be read from the photos. For now: the codice fiscale barcode.
+// Only fills empty fields, and the type stays one tap away.
+async function recognize() {
+  const target = draft;
+  if (!target || !target.front || !target.back) return;
+  $("kindNote").textContent = "Leggo le foto…";
+  const cf = await findCF(target);
+  if (draft !== target) return;
+  if (!cf) {
+    $("kindNote").textContent = "Nessun codice letto: scegli il tipo e completa i dati, oppure rifai la foto più da vicino.";
     return;
   }
-  $("kindNote").textContent = "Tipo non riconosciuto: scegli quello giusto e completa i dati.";
+  for (const [key, v] of Object.entries({ cf, ...cfDetails(cf) })) if (!getField(target, key)) setField(target, key, v);
+  if (target.kind === "id") setKind("health");
+  else { renderFields(); refreshEditor(); }
+  $("kindNote").textContent = target.kind === "health"
+    ? "Codice fiscale letto. Se non è una tessera sanitaria, cambia tipo qui sotto: i dati restano."
+    : "Codice fiscale letto.";
 }
+$("btnReread").addEventListener("click", () => {
+  if (!draft.front || !draft.back) { toast("Servono prima le due foto"); return; }
+  recognize();
+});
 
 /* Front and back photos */
 
@@ -850,6 +876,7 @@ function renderSides() {
         const r = cropImage(await loadImage(file));
         if (draft !== target) return;
         target[side] = r.photo;
+        noteCode(target, r.canvas);
         renderSides();
         if (!r.cropped) toast("Bordi non trovati: foto salvata intera");
         recognize();
@@ -875,7 +902,7 @@ function drawOutline(quad) {
 // waits for the picture to change, so the same side is never taken twice.
 function watchCard() {
   const loop = ++shotLoop;
-  let last = null, still = 0, taken = null;
+  let last = null, still = 0, taken = null, turn = 0;
   const tick = () => {
     if (loop !== shotLoop || !draft) return;
     if ($("shotVideo").videoWidth && isTop($("shot"))) {
@@ -884,6 +911,12 @@ function watchCard() {
       if (taken && thumbDiff(taken, thumb) > 16) taken = null;
       still = quad && last && !taken && quadShift(quad, last) < 7 ? still + 1 : 0;
       last = quad;
+      // Many frames, many chances: one sharp enough is all it takes.
+      if (quad && !draft.scannedCF && turn++ % 2 === 0) {
+        const card = finder.read();
+        if (card) noteCode(draft, card);
+        if (draft.scannedCF) toast("Codice fiscale letto");
+      }
       if (still >= 4) {
         taken = thumb;
         still = 0;
@@ -925,8 +958,9 @@ async function openShot(side) {
 }
 
 function takeShot() {
-  const { photo, cropped } = finder.shoot();
+  const { photo, canvas, cropped } = finder.shoot();
   draft[shotSide] = photo;
+  noteCode(draft, canvas);
   renderSides();
   if (navigator.vibrate) navigator.vibrate(60);
   const tip = cropped ? "" : " Bordi non trovati: prova uno sfondo più scuro.";
