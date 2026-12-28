@@ -501,7 +501,9 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 
 .photo-view { background: #111; }
 .photo-view img { max-width: 94vw; max-height: 84dvh; object-fit: contain; border-radius: 12px; }
-.photo-view.rotate img { position: absolute; left: 50%; top: 50%; max-width: 84dvh; max-height: 92vw; transform: translate(-50%, -50%) rotate(90deg); }
+.photo-view.rotate img { position: absolute; left: 50%; top: 50%; max-width: 76dvh; max-height: 92vw; transform: translate(-50%, -50%) rotate(90deg); }
+.photo-retake { position: absolute; left: 50%; bottom: calc(var(--safe-b) + 18px); transform: translateX(-50%); }
+.photo-retake:active { transform: translateX(-50%) scale(.97); }
 .photo-view-label { position: absolute; left: 20px; top: calc(var(--safe-t) + 22px); padding: 2px 10px; border-radius: 8px; background: rgba(0, 0, 0, .6); color: #fff; font-weight: 700; }
 
 .shot-side { position: absolute; left: 24px; right: 24px; top: calc(var(--safe-t) + 74px); text-align: center; color: #fff; font-size: 24px; font-weight: 800; text-shadow: 0 1px 8px rgba(0, 0, 0, .6); }

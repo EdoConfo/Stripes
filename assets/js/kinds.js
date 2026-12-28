@@ -126,6 +126,8 @@ export function luhnValid(value) {
   return sum % 10 === 0;
 }
 
+// Digits may be replaced by letters when two people would share the same code.
+const cfNumber = (s) => Number([...s].map((c) => (/\d/.test(c) ? c : "LMNPQRSTUV".indexOf(c))).join(""));
 const CF_SHAPE = /^[A-Z]{6}[\dLMNP-V]{2}[ABCDEHLMPRST][\dLMNP-V]{2}[A-Z][\dLMNP-V]{3}[A-Z]$/;
 const CF_ODD = [1, 0, 5, 7, 9, 13, 15, 17, 19, 21, 2, 4, 18, 20, 11, 3, 6, 8, 12, 14, 16, 10, 22, 25, 24, 23];
 export function cfValid(value) {
@@ -133,15 +135,16 @@ export function cfValid(value) {
   if (!CF_SHAPE.test(v)) return false;
   const rank = (c) => (/\d/.test(c) ? +c : c.charCodeAt(0) - 65);
   const sum = [...v.slice(0, 15)].reduce((s, c, i) => s + (i % 2 ? rank(c) : CF_ODD[rank(c)]), 0);
-  return v.charCodeAt(15) - 65 === sum % 26;
+  if (v.charCodeAt(15) - 65 !== sum % 26) return false;
+  const day = cfNumber(v.slice(9, 11)) % 40; // women: day + 40
+  return day >= 1 && day <= 31 && cfNumber(v.slice(9, 11)) <= 71;
 }
 
 // Birth date and sex are written inside the codice fiscale.
 export function cfDetails(value) {
   const v = value.toUpperCase().replace(/\s/g, "");
   if (!cfValid(v)) return null;
-  const digits = (s) => Number([...s].map((c) => (/\d/.test(c) ? c : "LMNPQRSTUV".indexOf(c))).join(""));
-  const day = digits(v.slice(9, 11)), yy = digits(v.slice(6, 8)), month = "ABCDEHLMPRST".indexOf(v[8]) + 1;
+  const day = cfNumber(v.slice(9, 11)), yy = cfNumber(v.slice(6, 8)), month = "ABCDEHLMPRST".indexOf(v[8]) + 1;
   const year = yy + (yy > new Date().getFullYear() % 100 ? 1900 : 2000);
   const two = (n) => String(n).padStart(2, "0");
   return { sex: day > 40 ? "F" : "M", birthDate: `${two(day > 40 ? day - 40 : day)}/${two(month)}/${year}` };

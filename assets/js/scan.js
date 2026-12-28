@@ -218,14 +218,14 @@ export class CardFinder {
   }
 
   // Quick look: corners in screen pixels (for the outline) and a tiny
-  // grayscale thumbnail used to tell when the card has been turned over.
+  // color thumbnail used to tell when the card has been turned over.
   look() {
     const { canvas, guide, scale, region: r } = this.grab(SMALL);
     const quad = detectCard(canvas, guide);
     const t = canvasOf(16, 10);
     ctxOf(t).drawImage(canvas, guide.x, guide.y, guide.w, guide.h, 0, 0, 16, 10);
     const d = ctxOf(t).getImageData(0, 0, 16, 10).data;
-    const thumb = Array.from({ length: 160 }, (_, i) => (d[i * 4] + d[i * 4 + 1] + d[i * 4 + 2]) / 3);
+    const thumb = Array.from(d).filter((_, i) => i % 4 !== 3);
     const toScreen = (p) => ({
       x: (r.x + p.x / scale - r.vw / 2) * r.k + r.box.width / 2,
       y: (r.y + p.y / scale - r.vh / 2) * r.k + r.box.height / 2,

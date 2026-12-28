@@ -3,8 +3,12 @@
 // Its bars are only a couple of pixels wide in a phone picture, so generic
 // readers, which need sharp edges, often fail. Here the content is known: 16
 // characters between two "*". Averaging many rows removes the noise, then every
-// character is compared with blurred versions of the possible ones. The check
-// letter of the codice fiscale has the last word.
+// character is compared with blurred versions of all the symbols.
+//
+// A wrong code is worse than none, and the check letter alone is right by chance
+// once in 26. So a reading counts only if every symbol wins against the whole
+// Code 39 alphabet AND the result happens to have the shape of a codice fiscale,
+// and only if separate rows of the picture agree on it.
 import { cfValid } from "./kinds.js";
 
 const PATTERNS = {
@@ -15,8 +19,6 @@ const PATTERNS = {
   S: "001000110", T: "000010110", U: "110000001", V: "011000001", W: "111000000", X: "010010001", Y: "110010000",
   Z: "011010000", "*": "010010100",
 };
-const LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ", DIGITS = "0123456789LMNPQRSTUV";
-const ALLOWED = [...Array(6).fill(LETTERS), DIGITS, DIGITS, "ABCDEHLMPRST", DIGITS, DIGITS, LETTERS, DIGITS, DIGITS, DIGITS, LETTERS];
 const CHARS = 18, SAMPLES = 40;
 
 function normalize(v) {
@@ -65,6 +67,16 @@ function sample(dark, from, width) {
   }
   return normalize(buffer);
 }
+// Best symbol for the sampled cell, with its lead over the runner-up.
+function classify(set) {
+  let ch = "", score = -1, second = -1;
+  for (const c in set.chars) {
+    const s = match(set.chars[c]);
+    if (s > score) { second = score; score = s; ch = c; }
+    else if (s > second) second = s;
+  }
+  return { ch, score, lead: score - second };
+}
 function match(template) {
   let s = 0;
   for (let i = 0; i < SAMPLES; i++) s += template[i] * buffer[i];
@@ -110,23 +122,26 @@ function decodeRow(dark) {
       }
     }
     if (!fit || fit.score < 1.4) continue;
-    let text = "", sum = 0, low = 1, drift = 0;
+    sample(dark, fit.a, fit.w);
+    if (classify(set).ch !== "*") continue;
+    sample(dark, fit.a + fit.w * (CHARS - 1), fit.w);
+    if (classify(set).ch !== "*") continue;
+    let text = "", sum = 0, low = 1, lead = 0, drift = 0;
     for (let c = 0; c < CHARS - 2; c++) {
       let top = { score: -1 };
       for (let d = -1.5; d <= 1.5; d += 0.5) {
         sample(dark, fit.a + fit.w * (c + 1) + drift + d, fit.w);
-        for (const ch of ALLOWED[c]) {
-          const s = match(set.chars[ch]);
-          if (s > top.score) top = { score: s, ch, d };
-        }
+        const r = classify(set);
+        if (r.score > top.score) top = { ...r, d };
       }
       drift += top.d * 0.5;
       text += top.ch;
       sum += top.score;
       low = Math.min(low, top.score);
+      lead += top.lead;
     }
     const score = sum / (CHARS - 2);
-    if (score > 0.82 && low > 0.6 && cfValid(text) && (!best || score > best.score)) best = { text, score };
+    if (score > 0.85 && low > 0.65 && lead / (CHARS - 2) > 0.03 && cfValid(text) && (!best || score > best.score)) best = { text, score };
   }
   return best;
 }
@@ -145,16 +160,17 @@ export function readCF(canvas, rows = 8) {
     }
     let energy = 0;
     for (let x = 1; x < w - 1; x++) energy += Math.abs(dark[x + 1] - dark[x - 1]);
-    found.push({ dark, energy });
+    found.push({ dark, energy, y });
   }
   found.sort((p, q) => q.energy - p.energy);
-  let best = null;
-  for (const { dark } of found.slice(0, rows)) {
+  const seen = [];
+  for (const { dark, y } of found.slice(0, rows)) {
     for (const row of [dark, dark.slice().reverse()]) { // the card may be upside down
       const r = decodeRow(row);
-      if (r && (!best || r.score > best.score)) best = r;
+      if (!r) continue;
+      if (seen.some((s) => s.text === r.text && Math.abs(s.y - y) >= strip)) return r.text;
+      seen.push({ text: r.text, y });
     }
-    if (best) break;
   }
-  return best && best.text;
+  return null;
 }

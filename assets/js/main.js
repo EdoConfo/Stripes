@@ -474,14 +474,19 @@ function photoFigure(card, side, label) {
   img.alt = label;
   img.src = card[side];
   b.append(img);
-  b.addEventListener("click", () => {
-    $("photoViewImg").src = card[side];
-    $("photoViewImg").alt = label;
-    $("photoViewLabel").textContent = label;
-    $("photoView").classList.toggle("rotate", img.naturalWidth > img.naturalHeight && innerHeight > innerWidth);
-    openOverlay($("photoView"), () => $("photoViewImg").removeAttribute("src"));
-  });
+  b.addEventListener("click", () => openPhoto(img, label));
   return b;
+}
+
+// `onRetake` adds the button to take the photo again (only while editing).
+function openPhoto(img, label, onRetake = null) {
+  $("photoViewImg").src = img.src;
+  $("photoViewImg").alt = label;
+  $("photoViewLabel").textContent = label;
+  $("photoView").classList.toggle("rotate", img.naturalWidth > img.naturalHeight && innerHeight > innerWidth);
+  $("photoRetake").hidden = !onRetake;
+  $("photoRetake").onclick = async () => { await closeTop(); onRetake(); };
+  openOverlay($("photoView"), () => $("photoViewImg").removeAttribute("src"));
 }
 
 function fillDoc(card) {
@@ -523,7 +528,7 @@ function fillDoc(card) {
   p.textContent = "Promemoria personale: non sostituisce l'originale e non ha valore ufficiale.";
   box.append(p);
 }
-$("photoView").addEventListener("click", (e) => { if (!e.target.closest("[data-close]")) closeTop(); });
+$("photoView").addEventListener("click", (e) => { if (!e.target.closest("[data-close], #photoRetake")) closeTop(); });
 
 function clearDetail() {
   detailId = null;
@@ -767,7 +772,7 @@ function fieldInput(label, value, opts, onInput) {
   const check = () => {
     const ok = checkField(opts, input.value);
     note.className = "field-check" + (ok ? " ok" : "");
-    note.textContent = ok === null ? "" : ok ? "Verificato" : "Non torna: ricontrolla le cifre";
+    note.textContent = ok === null ? "" : ok ? "Controllo superato: confrontalo comunque con l'originale" : "Non torna: ricontrolla le cifre";
   };
   check();
   input.addEventListener("input", () => {
@@ -802,7 +807,12 @@ function renderFields() {
 
 function noteCode(target, canvas) {
   if (target.scannedCF) return;
-  try { target.scannedCF = readCF(canvas); } catch (_) { /* unreadable: other frames or the user */ }
+  try {
+    // Two pictures must give the same code before it is trusted.
+    const cf = readCF(canvas);
+    if (cf && cf === target.seenCF) target.scannedCF = cf;
+    if (cf) target.seenCF = cf;
+  } catch (_) { /* unreadable: other frames or the user */ }
 }
 
 async function findCF(target) {
@@ -829,7 +839,8 @@ async function findCF(target) {
 
 // Reads what can be read from the photos. For now: the codice fiscale barcode.
 // Only fills empty fields, and the type stays one tap away.
-async function recognize() {
+// `replace`: the user asked for a new reading, so a different code can be corrected.
+async function recognize(replace = false) {
   const target = draft;
   if (!target || !target.front || !target.back) return;
   $("kindNote").textContent = "Leggo le foto…";
@@ -839,16 +850,21 @@ async function recognize() {
     $("kindNote").textContent = "Nessun codice letto: scegli il tipo e completa i dati, oppure rifai la foto più da vicino.";
     return;
   }
-  for (const [key, v] of Object.entries({ cf, ...cfDetails(cf) })) if (!getField(target, key)) setField(target, key, v);
+  const old = getField(target, "cf");
+  const overwrite = replace && old && old !== cf && await confirmDialog({
+    title: "Sostituire il codice fiscale?", text: `Ora c'è: ${old}\nLetto dalla foto: ${cf}`, ok: "Sostituisci", danger: false,
+  });
+  if (draft !== target) return;
+  for (const [key, v] of Object.entries({ cf, ...cfDetails(cf) })) if (overwrite || !getField(target, key)) setField(target, key, v);
   if (target.kind === "id") setKind("health");
   else { renderFields(); refreshEditor(); }
   $("kindNote").textContent = target.kind === "health"
-    ? "Codice fiscale letto. Se non è una tessera sanitaria, cambia tipo qui sotto: i dati restano."
-    : "Codice fiscale letto.";
+    ? "Codice fiscale letto: confrontalo con la tessera. Se non è una tessera sanitaria, cambia tipo qui sotto: i dati restano."
+    : "Codice fiscale letto: confrontalo con l'originale.";
 }
 $("btnReread").addEventListener("click", () => {
   if (!draft.front || !draft.back) { toast("Servono prima le due foto"); return; }
-  recognize();
+  recognize(true);
 });
 
 /* Front and back photos */
@@ -862,12 +878,15 @@ function renderSides() {
     const has = !!draft[side];
     el.innerHTML = `
       <div class="side-label">${label}${has ? '<svg aria-hidden="true"><use href="#i-check"/></svg>' : ""}</div>
-      <button type="button" class="side-shot${has ? " filled" : ""}" aria-label="${has ? "Rifai" : "Fotografa"} ${label.toLowerCase()}">
+      <button type="button" class="side-shot${has ? " filled" : ""}" aria-label="${has ? "Ingrandisci" : "Fotografa"} ${label.toLowerCase()}">
         ${has ? `<img alt="${label}">` : '<span><svg><use href="#i-shot"/></svg>Fotografa</span>'}
       </button>
       <label class="btn">Da galleria<input type="file" accept="image/*" hidden></label>`;
     if (has) el.querySelector("img").src = draft[side];
-    el.querySelector(".side-shot").addEventListener("click", () => openShot(side));
+    el.querySelector(".side-shot").addEventListener("click", () => {
+      if (has) openPhoto(el.querySelector("img"), label, () => openShot(side));
+      else openShot(side);
+    });
     el.querySelector("input").addEventListener("change", async (e) => {
       const file = e.target.files[0];
       const target = draft;
@@ -902,13 +921,15 @@ function drawOutline(quad) {
 // waits for the picture to change, so the same side is never taken twice.
 function watchCard() {
   const loop = ++shotLoop;
-  let last = null, still = 0, taken = null, turn = 0;
+  let last = null, still = 0, taken = null, turn = 0, away = 0;
   const tick = () => {
     if (loop !== shotLoop || !draft) return;
     if ($("shotVideo").videoWidth && isTop($("shot"))) {
       const { quad, thumb } = finder.look();
       drawOutline(quad);
-      if (taken && thumbDiff(taken, thumb) > 16) taken = null;
+      // Turned over: the picture changed, or the card left the frame for a while.
+      away = quad ? 0 : away + 1;
+      if (taken && (thumbDiff(taken, thumb) > 14 || away >= 4)) taken = null;
       still = quad && last && !taken && quadShift(quad, last) < 7 ? still + 1 : 0;
       last = quad;
       // Many frames, many chances: one sharp enough is all it takes.
@@ -959,6 +980,7 @@ async function openShot(side) {
 
 function takeShot() {
   const { photo, canvas, cropped } = finder.shoot();
+  if (draft[shotSide]) draft.scannedCF = draft.seenCF = null; // retaken: read the new photo
   draft[shotSide] = photo;
   noteCode(draft, canvas);
   renderSides();
@@ -971,7 +993,7 @@ function takeShot() {
   } else {
     shotLoop++;
     toast((shotSide === "front" ? "Fronte preso." : "Retro preso.") + tip);
-    closeTop().then(recognize);
+    closeTop().then(() => recognize());
   }
 }
 
