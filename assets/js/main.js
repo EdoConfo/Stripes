@@ -7,7 +7,7 @@ import { digitalFace } from "./digital.js";
 import { readCF, READER, stats } from "./cfcode.js";
 import { readCard, OCR_FILES } from "./ocr.js";
 
-const APP_VERSION = "11"; // same as VERSION in sw.js
+const APP_VERSION = "12"; // same as VERSION in sw.js
 import * as vault from "./vault.js";
 
 const $ = (id) => document.getElementById(id);
@@ -358,7 +358,16 @@ function renderHome() {
     btn.setAttribute("aria-label", card.name);
     const face = document.createElement("div");
     face.className = "card-face";
-    paintFace(face, card);
+    if (section === "Documenti" && card.front) {
+      // The real document is the quickest to recognize (only seen once unlocked).
+      face.className = "card-face doc-shot";
+      const img = document.createElement("img");
+      img.src = card.front;
+      img.alt = "";
+      const name = document.createElement("span");
+      name.textContent = card.name;
+      face.append(img, name);
+    } else paintFace(face, card);
     btn.append(face);
     btn.addEventListener("click", () => openDetail(card.id));
     grid.append(btn);
@@ -448,11 +457,14 @@ function iconButton(icon, label, onClick) {
   return b;
 }
 
-function docRow(label, value, { secret = false, shown = value } = {}) {
+// Index of the field as on the document, before its label.
+const idx = (n) => (n ? `<i class="idx">${esc(n)}</i>` : "");
+
+function docRow(label, value, { secret = false, shown = value, n } = {}) {
   const row = document.createElement("div");
   row.className = "doc-row";
   const text = document.createElement("div");
-  text.innerHTML = `<small>${esc(label)}</small><b></b>`;
+  text.innerHTML = `<small>${idx(n)}${esc(label)}</small><b></b>`;
   const out = text.querySelector("b");
   out.textContent = secret ? "••••" : shown;
   row.append(text);
@@ -522,7 +534,7 @@ function fillDoc(card) {
   rows.className = "doc-rows";
   for (const [key, label, , opts] of k.fields) {
     const value = getField(card, key);
-    if (value) rows.append(docRow(label, value, { secret: opts.secret, shown: prettyField(key, value, kind) }));
+    if (value) rows.append(docRow(label, value, { secret: opts.secret, n: opts.n, shown: prettyField(key, value, kind) }));
   }
   for (const c of card.custom || []) if (c.value) rows.append(docRow(c.label || "Altro", c.value));
   if (rows.children.length) box.append(rows);
@@ -765,7 +777,7 @@ function renderKind() {
 function fieldInput(label, value, opts, onInput) {
   const el = document.createElement("label");
   el.className = "field";
-  el.innerHTML = `<span>${esc(label)}</span><input class="mono-input" autocomplete="off" autocorrect="off" spellcheck="false"><small class="field-check"></small>`;
+  el.innerHTML = `<span>${idx(opts.n)}${esc(label)}</span><input class="mono-input" autocomplete="off" autocorrect="off" spellcheck="false"><small class="field-check"></small>`;
   const input = el.querySelector("input"), note = el.querySelector("small");
   input.value = value;
   input.maxLength = opts.max || 120;
@@ -871,7 +883,7 @@ async function recognize(replace = false) {
   let text = { values: {}, check: [] }, failed = false;
   try {
     text = await readCard({ front: target.front, back: target.back }, cf, details.birthDate, stale) || text;
-    lastScan.text = `testo ${text.words} parole, ${Object.keys(text.values).length} dati su 5`;
+    lastScan.text = `testo ${text.words} parole, ${Object.keys(text.values).length} dati su 7`;
   } catch (_) {
     failed = true;
     lastScan.text = "testo non disponibile";
@@ -889,7 +901,7 @@ async function recognize(replace = false) {
     return !now || (replace && !text.check.includes(key));
   });
   if (!news.some(([key]) => key === "cf") && old !== cf) news.unshift(["cf", "Codice fiscale"]);
-  const missing = fields.filter(([key]) => ["surname", "givenName", "birthPlace", "expiry", "number"].includes(key) && !found[key] && !getField(target, key))
+  const missing = fields.filter(([key]) => ["surname", "givenName", "birthPlace", "birthProvince", "expiry", "number", "institution"].includes(key) && !found[key] && !getField(target, key))
     .map(([, label]) => label.toLowerCase());
   const missed = failed ? "Lettore del testo non disponibile: serve internet la prima volta."
     : missing.length ? `Non letti con certezza: ${missing.join(", ")}.` : "";
@@ -898,10 +910,10 @@ async function recognize(replace = false) {
     $("kindNote").textContent = `Nessun dato nuovo nelle foto. ${missed}`;
     return;
   }
-  const line = ([key, label]) => {
+  const line = ([key, label, , opts]) => {
     const now = getField(target, key);
     const value = key === "cf" ? cf.replace(/^(.{3})(.{3})(.{5})(.{5})$/, "$1 $2 $3 $4") : key === "number" ? found[key].replace(/(.{5})(?=.)/g, "$1 ") : found[key];
-    return `${label}: ${value}${text.check.includes(key) ? " (da controllare)" : ""}${now ? `\n   ora: ${now}` : ""}`;
+    return `${opts && opts.n ? opts.n + ". " : ""}${label}: ${value}${text.check.includes(key) ? " (da controllare)" : ""}${now ? `\n   ora: ${now}` : ""}`;
   };
   const right = await confirmDialog({
     title: "I dati sono giusti?",

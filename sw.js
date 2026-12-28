@@ -4,7 +4,7 @@
    - HTML / navigations: cache-first. Updates arrive only as a whole new version.
    - Other same-origin files: cache-first.
    Bump VERSION (and the ?v= in index.html / ASSETS) whenever assets change. */
-const VERSION = "11";
+const VERSION = "12";
 const CACHE = "stripes-" + VERSION;
 // Text reader: large and never changing, so it outlives the versions.
 const READER_CACHE = "stripes-reader-7", READER_DIR = "/assets/vendor/tesseract-7/";
@@ -12,8 +12,8 @@ const ASSETS = [
   "./",
   "./index.html",
   "./manifest.webmanifest",
-  "./assets/styles.css?v=8",
-  "./assets/js/main.js?v=10",
+  "./assets/styles.css?v=9",
+  "./assets/js/main.js?v=11",
   "./assets/js/brands.js",
   "./assets/js/cfcode.js",
   "./assets/js/codes.js",

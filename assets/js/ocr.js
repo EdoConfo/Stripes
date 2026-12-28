@@ -133,9 +133,17 @@ function findPlace(rows) {
       value.push(w);
     }
     const text = value.map((w) => w.text).join(" ");
-    if (text.length > 1 && value.every((w) => w.sure > 60)) return text;
+    if (text.length > 1 && value.every((w) => w.sure > 82)) return text;
   }
   return "";
+}
+
+// Two letters on the line of "Provincia"; EE for people born abroad.
+function findProvince(rows) {
+  const all = rows.flatMap((r) => r.words), label = all.find((w) => w.text === "PROVINCIA");
+  const hit = label && all.filter((w) => Math.abs(w.y - label.y) < label.h * 0.9 && w.x0 > label.x1 && /^[A-Z]{2}$/.test(w.text) && w.sure > 60)
+    .sort((a, b) => a.x0 - b.x0)[0];
+  return hit ? hit.text : "";
 }
 
 // Value read the same way at least twice, and more often than any other.
@@ -159,6 +167,10 @@ export function extract(reads, cf, birthDate) {
   }
   const place = agreed(reads.front.map(findPlace));
   if (place) { values.birthPlace = place; check.push("birthPlace"); }
+  const province = agreed(reads.front.map(findProvince));
+  if (province) { values.birthProvince = province; check.push("birthProvince"); }
+  // The same on every card (decree of 14 March 2022, annex A).
+  if (reads.back.filter((rows) => rows.some((r) => r.words.some((w) => /^500001/.test(w.text)))).length > 1) values.institution = "500001 - SSN-MIN SALUTE";
   // The expiry date is printed on both sides.
   const side = (list) => new Set(list.flatMap((r) => [...findDates(r)]).filter((d) => d !== birthDate && +d.slice(6) > 2003));
   const back = side(reads.back), both = [...side(reads.front)].filter((d) => back.has(d));
@@ -212,7 +224,7 @@ export async function readCard(photos, cf, birthDate, stale = () => false) {
         reads[side].push(toRows(found));
       }
       result = extract(reads, cf, birthDate);
-      if (Object.keys(result.values).length === 5 && result.check.length === 1) break;
+      if (Object.keys(result.values).length === 7 && result.check.length === 2) break;
     }
     // Too blurred to trust what only one side says: a name could lose a letter.
     if (words < 8) for (const key of result.check.splice(0)) delete result.values[key];

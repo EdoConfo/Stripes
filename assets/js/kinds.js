@@ -5,10 +5,13 @@
 // Each field: [key, label, side, options]. `side` is where the digital version
 // shows it (null: only in the list below the card). number, pin and expiry live
 // on the card itself, the rest in card.fields.
-const person = [
-  ["surname", "Cognome", "front", { caps: true }],
-  ["givenName", "Nome", "front", { caps: true }],
-];
+//
+// `n` is the index of the field on the document, and fields follow that order:
+// - licence: numbers printed on it (directive 2006/126/EC, annex I)
+// - passport: numbers printed on pages 2 and 3
+// - health card: 3-9 are printed on the back; what is only on the front has none
+//   (decree of 14 March 2022, annex A)
+// - identity card: labels only, so no index, just the same order
 const DATE = { hint: "GG/MM/AAAA", numeric: true };
 
 export const KINDS = {
@@ -29,60 +32,71 @@ export const KINDS = {
     label: "Carta d'identità", section: "Documenti", icon: "i-id", color: "#CFE3EA", themed: true,
     fields: [
       ["number", "Numero", "front", { caps: true, hint: "Es. CA00000AA" }],
-      ...person,
+      ["issuer", "Comune di rilascio", "front", { caps: true }],
+      ["surname", "Cognome", "front", { caps: true }],
+      ["givenName", "Nome", "front", { caps: true }],
       ["birthPlace", "Luogo di nascita", "front", { caps: true }],
       ["birthDate", "Data di nascita", "front", DATE],
       ["sex", "Sesso", "front", { caps: true, max: 1 }],
+      ["height", "Statura", "front", { numeric: true, hint: "In cm" }],
       ["nationality", "Cittadinanza", "front", { caps: true }],
-      ["issued", "Rilascio", "front", DATE],
+      ["issued", "Emissione", "front", DATE],
       ["expiry", "Scadenza", "front", DATE],
       ["can", "CAN", "front", { numeric: true, hint: "6 cifre in basso a destra" }],
       ["cf", "Codice fiscale", "back", { caps: true, check: "cf" }],
+      ["birthRecord", "Estremi atto di nascita", "back", { caps: true }],
       ["address", "Residenza", "back", { caps: true }],
-      ["issuer", "Comune di rilascio", "back", { caps: true }],
       ["pin", "PIN / PUK", null, { secret: true }],
     ],
   },
   licence: {
     label: "Patente", section: "Documenti", icon: "i-id", color: "#F3CDD6", themed: true,
     fields: [
-      ["surname", "1. Cognome", "front", { caps: true }],
-      ["givenName", "2. Nome", "front", { caps: true }],
-      ["birthDate", "3. Data di nascita", "front", DATE],
-      ["birthPlace", "3. Luogo di nascita", "front", { caps: true }],
-      ["issued", "4a. Rilascio", "front", DATE],
-      ["expiry", "4b. Scadenza", "front", DATE],
-      ["issuer", "4c. Rilasciata da", "front", { caps: true }],
-      ["number", "5. Numero", "front", { caps: true }],
-      ["categories", "9. Categorie", "back", { caps: true, hint: "Es. AM, B" }],
+      ["surname", "Cognome", "front", { n: "1", caps: true }],
+      ["givenName", "Nome", "front", { n: "2", caps: true }],
+      ["birthDate", "Data di nascita", "front", { n: "3", ...DATE }],
+      ["birthPlace", "Luogo di nascita", "front", { n: "3", caps: true }],
+      ["issued", "Rilascio", "front", { n: "4a", ...DATE }],
+      ["expiry", "Scadenza", "front", { n: "4b", ...DATE }],
+      ["issuer", "Rilasciata da", "front", { n: "4c", caps: true }],
+      ["number", "Numero patente", "front", { n: "5", caps: true }],
+      ["categories", "Categorie", "back", { n: "9", caps: true, hint: "Es. AM, B" }],
+      ["codes", "Codici e limitazioni", "back", { n: "12", caps: true, hint: "Es. 01" }],
     ],
   },
   health: {
     label: "Tessera sanitaria", section: "Documenti", icon: "i-id", color: "#BFE0EE", themed: true,
     fields: [
-      ["cf", "Codice fiscale", "front", { caps: true, check: "cf" }],
-      ...person,
+      ["surname", "Cognome", "front", { n: "3", caps: true }],
+      ["givenName", "Nome", "front", { n: "4", caps: true }],
+      ["birthDate", "Data di nascita", "front", { n: "5", ...DATE }],
+      ["cf", "Codice fiscale", "front", { n: "6", caps: true, check: "cf" }],
+      ["institution", "Istituzione", "back", { n: "7", caps: true, hint: "Es. 500001 - SSN-MIN SALUTE" }],
+      ["number", "Numero tessera", "back", { n: "8", numeric: true, hint: "20 cifre sul retro" }],
+      ["expiry", "Scadenza", "back", { n: "9", ...DATE }],
       ["birthPlace", "Luogo di nascita", "front", { caps: true }],
-      ["birthDate", "Data di nascita", "front", DATE],
+      ["birthProvince", "Provincia", "front", { caps: true, max: 2 }],
       ["sex", "Sesso", "front", { caps: true, max: 1 }],
-      ["expiry", "Scadenza", "front", DATE],
-      ["number", "Numero tessera", "back", { numeric: true, hint: "20 cifre sul retro" }],
       ["pin", "PIN / PUK", null, { secret: true }],
     ],
   },
   passport: {
     label: "Passaporto", section: "Documenti", icon: "i-passport", color: "#EBD9DC", themed: true,
-    hint: "Fronte: la pagina con foto e dati. Retro: la copertina o la pagina che ti serve.",
+    hint: "Fronte: la pagina con foto e dati. Retro: la pagina 3, con residenza e statura.",
     fields: [
       ["number", "Passaporto n.", "front", { caps: true, hint: "Es. YA0000000" }],
-      ...person,
-      ["nationality", "Cittadinanza", "front", { caps: true }],
-      ["birthDate", "Data di nascita", "front", DATE],
-      ["sex", "Sesso", "front", { caps: true, max: 1 }],
-      ["birthPlace", "Luogo di nascita", "front", { caps: true }],
-      ["issued", "Rilascio", "front", DATE],
-      ["expiry", "Scadenza", "front", DATE],
-      ["issuer", "Autorità", "back", { caps: true }],
+      ["surname", "Cognome", "front", { n: "1", caps: true }],
+      ["givenName", "Nome", "front", { n: "2", caps: true }],
+      ["nationality", "Cittadinanza", "front", { n: "3", caps: true }],
+      ["birthDate", "Data di nascita", "front", { n: "4", ...DATE }],
+      ["sex", "Sesso", "front", { n: "5", caps: true, max: 1 }],
+      ["birthPlace", "Luogo di nascita", "front", { n: "6", caps: true }],
+      ["issued", "Rilascio", "front", { n: "7", ...DATE }],
+      ["expiry", "Scadenza", "front", { n: "8", ...DATE }],
+      ["issuer", "Autorità", "front", { n: "9", caps: true }],
+      ["address", "Residenza", "back", { n: "11", caps: true }],
+      ["height", "Statura", "back", { n: "12", numeric: true, hint: "In cm" }],
+      ["eyes", "Colore degli occhi", "back", { n: "13", caps: true }],
       ["cf", "Codice fiscale", "back", { caps: true, check: "cf" }],
     ],
   },

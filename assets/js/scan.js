@@ -181,11 +181,13 @@ export function cropImage(img) {
   const k = Math.min(1, 2600 / Math.max(img.naturalWidth, img.naturalHeight));
   const c = canvasOf(img.naturalWidth * k, img.naturalHeight * k);
   ctxOf(c).drawImage(img, 0, 0, c.width, c.height);
-  const quad = detectCard(c);
+  // Shaped exactly like a card (no camera takes such pictures): already cropped.
+  const ratio = c.width / c.height, ready = Math.abs(ratio / nearestRatio(ratio) - 1) < 0.02;
+  const quad = ready ? null : detectCard(c);
   if (quad) return result(straighten(c, quad), true);
   const s = Math.min(1, OUT / Math.max(c.width, c.height)), whole = canvasOf(c.width * s, c.height * s);
   ctxOf(whole).drawImage(c, 0, 0, whole.width, whole.height);
-  return result(whole, false);
+  return result(whole, ready);
 }
 
 /* ---------- Live camera ---------- */
